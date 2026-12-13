@@ -40,16 +40,16 @@
 (define claude-code-source
   (origin
          (method url-fetch)
-         (uri "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.329.tgz")
-         (file-name "claude-code-linux-x64-2.1.329.tgz")
-         (sha256 (base32 "1fv0437h7kh87lrzh97jsjr382nw6xdp7xf18hpjv6x18626qkd7"))))
+         (uri "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.346.tgz")
+         (file-name "claude-code-linux-x64-2.1.346.tgz")
+         (sha256 (base32 "16mx2wm80w1ganvw2g0c43ikgqy7c6zmk287izwgari44dbh44wr"))))
 
 (define codex-source
   (origin
          (method url-fetch)
-         (uri "https://registry.npmjs.org/@openai/codex/-/codex-0.171.0-linux-x64.tgz")
-         (file-name "codex-0.171.0-linux-x64.tgz")
-         (sha256 (base32 "0mafry82xf39pwdhianvgbcarqh7mpj40haz1cbccg2kn2pnfgg1"))))
+         (uri "https://registry.npmjs.org/@openai/codex/-/codex-0.177.4-linux-x64.tgz")
+         (file-name "codex-0.177.4-linux-x64.tgz")
+         (sha256 (base32 "10lif31m7xk31f0hyzxj1j5xc5jlrfys1aksfpf7kypy4sfa7qar"))))
 
 (define opencode-source
   (origin
@@ -61,9 +61,9 @@
 (define gemini-cli-source
   (origin
          (method url-fetch)
-         (uri "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.70.0.tgz")
-         (file-name "gemini-cli-0.70.0.tgz")
-         (sha256 (base32 "0swh6d2xnkcv8dldax31pi83qhd2dx2nqs1xd5wmck1nzh31d0dy"))))
+         (uri "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.73.0.tgz")
+         (file-name "gemini-cli-0.73.0.tgz")
+         (sha256 (base32 "1l4lc6qglz0ii11r16xiw5p102wfj56z4cv0ysrqvl87y0c36dg0"))))
 
 (define node-pty-source
   (origin
@@ -82,7 +82,7 @@
 (define-public claude-code
   (package
     (name "claude-code")
-    (version "2.1.329")
+    (version "2.1.346")
     (source claude-code-source)
     (build-system trivial-build-system)
     (supported-systems '("x86_64-linux"))
@@ -110,7 +110,7 @@ and talks to Anthropic's online service.")
 (define-public codex
   (package
     (name "codex")
-    (version "0.171.0")
+    (version "0.177.4")
     (source codex-source)
     (build-system trivial-build-system)
     (supported-systems '("x86_64-linux"))
@@ -160,7 +160,7 @@ many model providers.  This package unpacks the project's prebuilt binary.")
 (define-public gemini-cli
   (package
     (name "gemini-cli")
-    (version "0.70.0")
+    (version "0.73.0")
     (source gemini-cli-source)
     (build-system trivial-build-system)
     (supported-systems '("x86_64-linux"))
@@ -190,14 +190,14 @@ unpacks the project's JavaScript bundle, which is not built from source.")
   (list
    (origin
           (method url-fetch)
-          (uri "https://files.pythonhosted.org/packages/fd/4d/c3fd7a70dfd55f0aa9d014a06e8c9828fbee69b7d838ac40177354adb835/mistral_vibe-3.1.3-cp312-abi3-manylinux_2_28_x86_64.whl")
-          (file-name "mistral_vibe-3.1.3-cp312-abi3-manylinux_2_28_x86_64.whl")
-          (sha256 (base32 "08yrwfcq8f2ms7cnwsf1jdk232x3krzfsz57znz6n76gqyzqpmig")))
+          (uri "https://files.pythonhosted.org/packages/59/b1/1ab4d0eca6e0a3a09469e49583ff033f18ca4f5de37fe5fe7234f3286aec/mistral_vibe-3.2.3-cp312-abi3-manylinux_2_28_x86_64.whl")
+          (file-name "mistral_vibe-3.2.3-cp312-abi3-manylinux_2_28_x86_64.whl")
+          (sha256 (base32 "1bdcgd9rx27zbm0fk7vbz2sql3ang9yl6wg2p8mjdm028k11m5id")))
    (origin
           (method url-fetch)
-          (uri "https://files.pythonhosted.org/packages/a0/48/a1367dded7765f5489f9840389949d5aeac53a73aeb1b4e6c0ab61e1617a/agent_client_protocol-0.11.0-py3-none-any.whl")
-          (file-name "agent_client_protocol-0.11.0-py3-none-any.whl")
-          (sha256 (base32 "0byvgkry7jndkr0cfipkaskh94ph0mxqz05lpagszy0i976p119d")))
+          (uri "https://files.pythonhosted.org/packages/30/a1/7e29d00f01fede44ffdc84099552720727f8bfda942fea79a4f7d5ef1294/agent_client_protocol-1.0.0-py3-none-any.whl")
+          (file-name "agent_client_protocol-1.0.0-py3-none-any.whl")
+          (sha256 (base32 "1l6xhmhh2vn305yzigqkbiljq6ykd0k5l90mxqw1914pd4k1970p")))
    (origin
           (method url-fetch)
           (uri "https://files.pythonhosted.org/packages/78/b6/6307fbef88d9b5ee7421e68d78a9f162e0da4900bc5f5793f6d3d0e34fb8/annotated_types-0.7.0-py3-none-any.whl")
@@ -260,14 +260,19 @@ unpacks the project's JavaScript bundle, which is not built from source.")
           (sha256 (base32 "0k9z9rbhjhc2ddrmlh4k9mf9rsx8yn5qzmx2a2hhap3s212dbwwf")))
    (origin
           (method url-fetch)
-          (uri "https://files.pythonhosted.org/packages/d9/41/029086c34d91052fc3b88bcc8056f709a7c915c7a23b235a54eb800b1c97/cryptography-50.0.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl")
-          (file-name "cryptography-50.0.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl")
-          (sha256 (base32 "1dx315sq3r1hnnv3r430p4miwy80b0wggy4v9fdap9i60nc2m8q6")))
+          (uri "https://files.pythonhosted.org/packages/99/e4/ba5202399aa2235159d532dc519186d11cca5e5a4b6c2968414c7f48b3ed/cryptography-51.0.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl")
+          (file-name "cryptography-51.0.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl")
+          (sha256 (base32 "1i4lsq566vl28z3kjjraqrcy0c5l7pja5yg86lp26ahhj4b3hxyk")))
    (origin
           (method url-fetch)
           (uri "https://files.pythonhosted.org/packages/cf/22/fdc2e30d43ff853720042fa15baa3e6122722be1a7950a98233ebb55cd71/eval_type_backport-0.3.1-py3-none-any.whl")
           (file-name "eval_type_backport-0.3.1-py3-none-any.whl")
           (sha256 (base32 "1a6z3w0prp86dw7qcas0hddm261m967sga2nkw9137syj10vd6i7")))
+   (origin
+          (method url-fetch)
+          (uri "https://files.pythonhosted.org/packages/28/00/db89d339bc4ecdc8087fa7b8607ba22ffc27bf96286f340c9620bea428b3/filelock-4.2.1-py3-none-any.whl")
+          (file-name "filelock-4.2.1-py3-none-any.whl")
+          (sha256 (base32 "0i5f0mwwdkjwsfslp91fk9whsa13l51zih5g52x9nsw2kqp6dqkv")))
    (origin
           (method url-fetch)
           (uri "https://files.pythonhosted.org/packages/a0/61/5c78b91c3143ed5c14207f463aecfc8f9dbb5092fb2869baf37c273b2705/gitdb-4.0.12-py3-none-any.whl")
@@ -355,9 +360,9 @@ unpacks the project's JavaScript bundle, which is not built from source.")
           (sha256 (base32 "0b6bq1mwizbgj8wcn4qff8kcq9lqjqr8ydf02hpq1g3qmgxrr5q6")))
    (origin
           (method url-fetch)
-          (uri "https://files.pythonhosted.org/packages/73/07/02e16ed01e04a374e644b575638ec7987ae846d25ad97bcc9945a3ee4b0e/jsonpatch-1.33-py2.py3-none-any.whl")
-          (file-name "jsonpatch-1.33-py2.py3-none-any.whl")
-          (sha256 (base32 "1pns8m8sw7kcjlxkysd3l599dsmv9wb7svf2xjwdifv2s068rqha")))
+          (uri "https://files.pythonhosted.org/packages/76/79/524d5f481ffd5095dd8fdf273bc410214d1a2bb19e6c9a3f379071f1cfc4/jsonpatch-1.48-py3-none-any.whl")
+          (file-name "jsonpatch-1.48-py3-none-any.whl")
+          (sha256 (base32 "0qqbwh608sd2a8355685qxym4xc8rzva0g63774pn2wl0vq2b7rq")))
    (origin
           (method url-fetch)
           (uri "https://files.pythonhosted.org/packages/28/50/1a313fb700526b134c71eb8a225d8b83be0385dbb0204337b4379c698cef/jsonpath_python-1.1.5-py3-none-any.whl")
@@ -365,9 +370,9 @@ unpacks the project's JavaScript bundle, which is not built from source.")
           (sha256 (base32 "0jyba5rl6kbvggs8m9cl3li80130a17ci0m7r5v5x9kh9m01a0x6")))
    (origin
           (method url-fetch)
-          (uri "https://files.pythonhosted.org/packages/9e/6a/a83720e953b1682d2d109d3c2dbb0bc9bf28cc1cbc205be4ef4be5da709d/jsonpointer-3.1.1-py3-none-any.whl")
-          (file-name "jsonpointer-3.1.1-py3-none-any.whl")
-          (sha256 (base32 "1jl8ljrdh0mnsnkhhbskjwbh61nz50q93g7m5i3vlwfhg5bvky4g")))
+          (uri "https://files.pythonhosted.org/packages/72/07/3c953fceee478798f6bdf7b39e0da0793f437e8b5f9e9e1360fba32fb25c/jsonpointer-3.12-py3-none-any.whl")
+          (file-name "jsonpointer-3.12-py3-none-any.whl")
+          (sha256 (base32 "06bzdiycq84dm8zzb8qm5zcwbiyllhqbzqa947krlwg2bqrr3ww9")))
    (origin
           (method url-fetch)
           (uri "https://files.pythonhosted.org/packages/69/90/f63fb5873511e014207a475e2bb4e8b2e570d655b00ac19a9a0ca0a385ee/jsonschema-4.26.0-py3-none-any.whl")
@@ -410,9 +415,14 @@ unpacks the project's JavaScript bundle, which is not built from source.")
           (sha256 (base32 "1dp42b4s2sp89d74xm58cxxyl8z06026bx09bm0bsy6q73a7x0s1")))
    (origin
           (method url-fetch)
-          (uri "https://files.pythonhosted.org/packages/d3/cb/e9040e4525ad48ffa1a1977db48b18e529eff454775e1022dfb1fe5a247e/mistralai_vibe_harness-0.1.22-cp312-abi3-manylinux_2_28_x86_64.whl")
-          (file-name "mistralai_vibe_harness-0.1.22-cp312-abi3-manylinux_2_28_x86_64.whl")
-          (sha256 (base32 "0icqc52jq440v7dpjal88rmj5viy8xi8gk3z158rhq4cd74rc9pp")))
+          (uri "https://files.pythonhosted.org/packages/a9/53/735e125476740043b5f5978b6989defbeea57e40f514c2c30798f409b1c7/mistralai_otel_observability-0.5.2-py3-none-any.whl")
+          (file-name "mistralai_otel_observability-0.5.2-py3-none-any.whl")
+          (sha256 (base32 "17k2n1hama0nsa9kbly6x3swd96kx0fwyz4a0xikybrmsblvx0m6")))
+   (origin
+          (method url-fetch)
+          (uri "https://files.pythonhosted.org/packages/d7/0a/015539801ab3a975f63dc1236c8a53830e4761a19e032c547cbd569796d0/mistralai_vibe_harness-0.1.40-cp312-abi3-manylinux_2_28_x86_64.whl")
+          (file-name "mistralai_vibe_harness-0.1.40-cp312-abi3-manylinux_2_28_x86_64.whl")
+          (sha256 (base32 "1vz9wp1vni4gz3lnc7cx1rajpp8lb8nhxnwqzd2lnqf467vyfc81")))
    (origin
           (method url-fetch)
           (uri "https://files.pythonhosted.org/packages/cb/98/6af411189d9413534c3eb691182bff1f5c6d44ed2f93f2edfe52a1bbceb8/more_itertools-11.0.2-py3-none-any.whl")
@@ -610,9 +620,9 @@ unpacks the project's JavaScript bundle, which is not built from source.")
           (sha256 (base32 "03jqsqm7qrv06dv2vrwb5plpnggfys98pc5bpsvslsr975sz2mly")))
    (origin
           (method url-fetch)
-          (uri "https://files.pythonhosted.org/packages/c7/18/c86eb8e0202e32dd3df50d43d7ff9854f8e0603945ff398974c1d91ac1ef/tomli_w-1.2.0-py3-none-any.whl")
-          (file-name "tomli_w-1.2.0-py3-none-any.whl")
-          (sha256 (base32 "146ghg4shjqp38dv06sp9i0kqzbjcsyil0fwr8gnjfq1il4hd0qq")))
+          (uri "https://files.pythonhosted.org/packages/da/46/7d84138a60a8bd796825b2d38ebe92d0d16501ca57d501b7c5d677401bbc/tomlkit-0.15.2-py3-none-any.whl")
+          (file-name "tomlkit-0.15.2-py3-none-any.whl")
+          (sha256 (base32 "0dzlf8icyhcy3547mbq5qrxn6k10z6vmyf4p8jwkfc1s2q928mh5")))
    (origin
           (method url-fetch)
           (uri "https://files.pythonhosted.org/packages/8a/2f/6e6781b31677231366cb3cf27bc8269157f6d4b03c9032865a4f5f2bbe7e/tree_sitter-0.26.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl")
@@ -667,7 +677,7 @@ unpacks the project's JavaScript bundle, which is not built from source.")
 (define-public mistral-vibe
   (package
     (name "mistral-vibe")
-    (version "3.1.3")
+    (version "3.2.3")
     (source #f)
     (build-system trivial-build-system)
     (supported-systems '("x86_64-linux"))

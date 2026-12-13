@@ -314,18 +314,31 @@ ${v.wheels.map((w) => '   ' + origin(w).replace(/\n {9}/g, '\n          ')).join
           (use-modules (guix build utils))
           (let* ((python #$(file-append python-3.12 "/bin/python3.12"))
                  (site (string-append #$output "/lib/vibe/site-packages"))
-                 (script (string-append #$output "/bin/vibe")))
+                 (bin (string-append #$output "/bin")))
             (mkdir-p site)
             ;; A wheel is a zip file of the files to install.
             (for-each (lambda (wheel) (invoke python "-m" "zipfile" "-e" wheel site))
                       '(#$@mistral-vibe-wheels))
+            ;; zipfile drops the executable bit, which the bundled native
+            ;; binaries (vibe/_bin/vibe-rs) need.
+            (for-each (lambda (file) (chmod file #o555))
+                      (find-files site (lambda (file stat)
+                                         (string-contains file "/_bin/"))))
             (system* python "-m" "compileall" "-q" site)
-            (mkdir-p (dirname script))
-            (call-with-output-file script
-              (lambda (port)
-                (format port "#!~a~%import sys~%sys.path.insert(0, ~s)~%\\
-from vibe.cli.launcher import main~%sys.exit(main())~%" python site)))
-            (chmod script #o555)))))
+            (mkdir-p bin)
+            ;; The wheel's console scripts.  The TUI (vibe-rs) spawns
+            ;; vibe-app-server from the directory of vibe, so all must exist.
+            (for-each
+             (lambda (entry)
+               (let ((script (string-append bin "/" (car entry))))
+                 (call-with-output-file script
+                   (lambda (port)
+                     (format port "#!~a~%import sys~%sys.path.insert(0, ~s)~%\\
+from ~a import main~%sys.exit(main())~%" python site (cdr entry))))
+                 (chmod script #o555)))
+             '(("vibe" . "vibe.cli.launcher")
+               ("vibe-acp" . "vibe.acp.entrypoint")
+               ("vibe-app-server" . "vibe.app_server.stdio")))))))
     (home-page "https://github.com/mistralai/mistral-vibe")
     (synopsis "Mistral's coding agent")
     (description "Mistral Vibe is Mistral AI's coding agent for the terminal.
