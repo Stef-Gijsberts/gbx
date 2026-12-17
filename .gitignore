@@ -3,3 +3,4 @@
 node_modules/
 # Built by tools/build-xterm
 ui/xterm/
+/target/
