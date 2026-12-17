@@ -1,0 +1,59 @@
+#!/bin/sh
+# tools/build-xterm -- build xterm.js, the terminal of the UI, from source.
+# SPDX-License-Identifier: MIT
+#
+# Usage: tools/build-xterm XTERM-SOURCE OUT-DIR
+#
+# XTERM-SOURCE is a checkout of https://github.com/xtermjs/xterm.js at the tag
+# the Guix package pins (.guix/modules/gbx-package.scm).  esbuild compiles its
+# TypeScript, together with the fit addon, into OUT-DIR/xterm.js, which sets
+# the globals the UI uses (Terminal, FitAddon.FitAddon), and copies the
+# stylesheet to OUT-DIR/xterm.css.  The Guix package runs this; to get a
+# terminal when running ./gbx from a checkout, run
+#
+#   guix shell esbuild -- tools/build-xterm /path/to/xterm.js ui/xterm
+set -eu
+
+if [ $# -ne 2 ]; then
+  echo "usage: $0 XTERM-SOURCE OUT-DIR" >&2
+  exit 2
+fi
+src=$(cd "$1" && pwd)
+esbuild=${ESBUILD:-esbuild}
+
+for f in src/browser/public/Terminal.ts addons/addon-fit/src/FitAddon.ts css/xterm.css LICENSE; do
+  [ -f "$src/$f" ] || { echo "$0: $src is not an xterm.js source tree (no $f)" >&2; exit 1; }
+done
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+
+# Build in a scratch copy of the sources.  Some of the const enums xterm.js
+# uses are declared in .d.ts files, which tsc reads and esbuild does not:
+# give each such file a .ts twin, which esbuild compiles.
+work=$(mktemp -d "${TMPDIR:-/tmp}/gbx-xterm.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/addons/addon-fit"
+cp -R "$src/src" "$work/src"
+cp -R "$src/addons/addon-fit/src" "$work/addons/addon-fit/src"
+grep -rl --include='*.d.ts' 'const enum' "$work" | while read -r f; do
+  cp "$f" "${f%.d.ts}.ts"
+done
+
+# The entry point, on stdin, is resolved from the current directory.
+# xterm.js imports its own modules as 'common/...' and 'browser/...'.  Its
+# services are injected through parameter decorators, and its classes rely on
+# TypeScript's (not ECMAScript's) semantics for class fields.
+cd "$work"
+"$esbuild" --bundle --minify --format=iife --target=es2021 --charset=utf8 \
+  --log-level=warning --legal-comments=inline \
+  --alias:common=./src/common --alias:browser=./src/browser \
+  --tsconfig-raw='{"compilerOptions":{"experimentalDecorators":true,"useDefineForClassFields":false}}' \
+  --sourcefile=gbx-xterm.ts --loader=ts \
+  --outfile="$out/xterm.js" <<'EOF'
+import { Terminal } from './src/browser/public/Terminal';
+import { FitAddon } from './addons/addon-fit/src/FitAddon';
+(globalThis as any).Terminal = Terminal;
+(globalThis as any).FitAddon = { FitAddon };
+EOF
+cp "$src/css/xterm.css" "$out/xterm.css"
+cp "$src/LICENSE" "$out/LICENSE"

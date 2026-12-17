@@ -11,12 +11,26 @@
   #:use-module (gnu packages node)
   #:use-module (gnu packages pkg-config)
   #:use-module (gnu packages version-control)
+  #:use-module (gnu packages web)
   #:use-module (gnu packages webkit)
   #:use-module ((guix licenses) #:prefix license:))
 
 (define vcs-file?
   (or (git-predicate (dirname (dirname (current-source-directory))))
       (const #t)))
+
+;; The terminal of the UI, built from its TypeScript sources by
+;; tools/build-xterm.
+(define xterm-js-source
+  (let ((version "5.5.0"))
+    (origin
+      (method git-fetch)
+      (uri (git-reference
+            (url "https://github.com/xtermjs/xterm.js")
+            (commit version)))
+      (file-name (git-file-name "xterm.js" version))
+      (sha256
+       (base32 "14n38lqd337qf6msn04rlnk762fzm0fsrxcq2yvbnw4hlihxdgzz")))))
 
 (define-public gbx
   (package
@@ -34,6 +48,7 @@
           (delete 'configure)
           (replace 'build
             (lambda _
+              (invoke "sh" "tools/build-xterm" #$xterm-js-source "ui/xterm")
               (invoke "sh" "-ec"
                       "flags=$(pkg-config --cflags --libs gio-2.0 gtk+-3.0 webkit2gtk-4.1)
                        \"$1\" -Wall -Wextra -o gbx-window \"$2\" $flags"
@@ -82,7 +97,7 @@
             (mkdir-p completions)
             (copy-file (string-append source "/completions/gbx.bash")
                        (string-append completions "/gbx"))))))))
-    (native-inputs (list pkg-config))
+    (native-inputs (list esbuild pkg-config))
     (inputs (list coreutils git-minimal gtk+ node-lts util-linux webkitgtk-for-gtk3))
     (home-page "https://github.com/Stef-Gijsberts/gbx")
     (synopsis "Sandboxes for coding agents using Guix containers")

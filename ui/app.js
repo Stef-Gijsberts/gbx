@@ -451,7 +451,7 @@
       t.observer = new ResizeObserver(t.refit);
       t.observer.observe(viewport);
     } else {
-      t.pre = el('pre', {}, 'The terminal needs ui/vendor/xterm.js; showing plain output.\n\n');
+      t.pre = el('pre', {}, 'The terminal needs ui/xterm/xterm.js (see tools/build-xterm); showing plain output.\n\n');
       box.append(t.pre);
     }
     t.source = new EventSource(`/api/sessions/${id}/stream`);
