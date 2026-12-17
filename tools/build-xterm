@@ -33,8 +33,9 @@ out=$(cd "$2" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/gbx-xterm.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/addons/addon-fit"
-cp -R "$src/src" "$work/src"
-cp -R "$src/addons/addon-fit/src" "$work/addons/addon-fit/src"
+# Guix store sources are read-only. Use writable modes for the scratch copies.
+cp -R --no-preserve=mode "$src/src" "$work/src"
+cp -R --no-preserve=mode "$src/addons/addon-fit/src" "$work/addons/addon-fit/src"
 grep -rl --include='*.d.ts' 'const enum' "$work" | while read -r f; do
   cp "$f" "${f%.d.ts}.ts"
 done
