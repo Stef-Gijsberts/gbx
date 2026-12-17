@@ -156,7 +156,8 @@ async fn your_hooks_never_run_for_a_sandboxes_push() {
     let marker = tmp("gbx-hook-").join("ran");
     let hooks = t.project.join(".git/hooks");
     fs::create_dir_all(&hooks).unwrap();
-    fs::write(hooks.join("pre-receive"), format!("#!/bin/sh\ntouch {}\n", marker.display())).unwrap();
+    let hook = format!("#!{}\ntouch {}\n", shell().display(), marker.display());
+    fs::write(hooks.join("pre-receive"), hook).unwrap();
     fs::set_permissions(hooks.join("pre-receive"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     run(&t.sandboxes, "sb", "git commit -q --allow-empty -m x").await;
     assert_eq!(git(&t.project, &["log", "-1", "--format=%s", "gbx/sb/main"]), "x");

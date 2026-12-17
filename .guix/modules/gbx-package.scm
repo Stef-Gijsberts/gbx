@@ -63,16 +63,15 @@
                 (setenv "GBX_SANDBOX_HELPER" (string-append libexec "/gbx-sandbox"))
                 (setenv "GBX_WINDOW" (string-append libexec "/gbx-window")))))
           ;; The helper runs inside sandboxes, without the store items of
-          ;; the host: link it statically.
+          ;; the host.  Pass the static flags only when compiling the binary,
+          ;; so Cargo can still probe the target's supported crate types.
           (add-after 'build 'build-helper
             (lambda _
-              (setenv "RUSTFLAGS"
-                      (string-append (or (getenv "RUSTFLAGS") "")
-                                     " -C target-feature=+crt-static"
-                                     " -C relocation-model=static"))
-              (invoke "cargo" "build" "--offline" "--release"
+              (invoke "cargo" "rustc" "--offline" "--release"
                       "--package" "gbx" "--bin" "gbx-sandbox"
-                      "--target" #$(cargo-triplet))))
+                      "--target" #$(cargo-triplet)
+                      "--" "-C" "target-feature=+crt-static"
+                      "-C" "relocation-model=static")))
           ;; The tests run what was just built, not the installed files.
           (add-before 'check 'use-the-checkout
             (lambda _

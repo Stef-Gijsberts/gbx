@@ -43,9 +43,12 @@ fn the_cli_opens_the_requested_or_current_repository_in_the_desktop_app() {
     let state = state();
     let bin = tmp("gbx-bin-");
     let opened = bin.join("opened");
-    let opener = "#!/bin/sh\nprintf '%s\\n' \"$1\" > \"$GBX_TEST_OPENED\"\n";
+    let opener = format!(
+        "#!{}\nprintf '%s\\n' \"$1\" > \"$GBX_TEST_OPENED\"\n",
+        shell().display(),
+    );
     for tool in ["gbx-window", "xdg-open"] {
-        fs::write(bin.join(tool), opener).unwrap();
+        fs::write(bin.join(tool), &opener).unwrap();
         fs::set_permissions(bin.join(tool), fs::Permissions::from_mode(0o700)).unwrap();
     }
     let env = [("GBX_HOME", s(&state)), ("GBX_TEST_OPENED", s(&opened)), ("GBX_WINDOW", s(&bin.join("gbx-window"))),

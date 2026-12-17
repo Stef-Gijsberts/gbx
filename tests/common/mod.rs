@@ -42,6 +42,16 @@ pub fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// An absolute interpreter for test scripts, including in Guix builds.
+pub fn shell() -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").expect("tests need PATH"))
+        .map(|dir| dir.join("sh"))
+        .find(|path| path.is_file())
+        .expect("tests need sh on PATH")
+        .canonicalize()
+        .expect("resolve sh")
+}
+
 pub fn try_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git").args(args).current_dir(cwd).envs(GIT_ENV.iter().copied()).output().unwrap();
     if !out.status.success() {
@@ -125,7 +135,7 @@ impl Launcher for LocalLauncher {
     }
 
     fn session_argv(&self, _pid: u32, workdir: &str, command: &[String], _agent: &str) -> Vec<String> {
-        let mut argv: Vec<String> = ["/bin/sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "gbx-test", workdir]
+        let mut argv: Vec<String> = ["sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "gbx-test", workdir]
             .map(String::from).to_vec();
         argv.extend(command.iter().cloned());
         argv
