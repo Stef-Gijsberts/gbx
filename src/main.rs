@@ -19,6 +19,7 @@ what the agents commit (branches gbx/NAME/*), all from there.
   app [DIRECTORY] add the repository and open the desktop window
   ui [DIRECTORY]  add the repository and open the default browser
   --no-open       print the web link
+  terminal SESSION  attach to a sandbox terminal
   daemon status | stop | run
   diagnose      check that what gbx needs is installed
   version
@@ -127,7 +128,7 @@ fn cmd_diagnose(state: &PathBuf) -> i32 {
     check("unprivileged user namespaces", clone.is_none_or(|c| c == 1), "sysctl kernel.unprivileged_userns_clone=1");
     let aa = sysctl("/proc/sys/kernel/apparmor_restrict_unprivileged_userns");
     check("AppArmor allows user namespaces", aa.is_none_or(|a| a == 0), "sysctl kernel.apparmor_restrict_unprivileged_userns=0");
-    check("UI terminal (xterm.js)", config::ui_dir().join("xterm").join("xterm.js").exists(), "build ui/xterm/ with tools/build-xterm");
+    check("native terminal", quiet(TOOLS.terminal, &["--version"]), "install Alacritty or attach with gbx terminal SESSION");
     check("sandbox helper", config::sandbox_helper().is_file(), "build gbx-sandbox statically (see README)");
     let up = client::request(state, "GET", "/api/info", None).is_ok();
     println!("{} gbxd {}", if up { "ok  " } else { "-   " }, if up { "running" } else { "not running (starts with gbx)" });
@@ -189,6 +190,13 @@ fn main() {
             0
         }
         Some("daemon") => cmd_daemon(&state, &argv[1..]),
+        Some("terminal") => {
+            let [_, session] = argv.as_slice() else { die("usage: gbx terminal SESSION") };
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()
+                .unwrap_or_else(|e| die(&e.to_string()));
+            runtime.block_on(gbx::terminal::attach(&state, session)).unwrap_or_else(|e| die(&e.to_string()));
+            0
+        }
         Some("diagnose") => cmd_diagnose(&state),
         Some(_) => cmd_ui(&state, &argv, false),
     };

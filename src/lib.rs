@@ -23,4 +23,5 @@ pub mod remote;
 pub mod sandbox;
 pub mod services;
 pub mod store;
+pub mod terminal;
 pub mod util;

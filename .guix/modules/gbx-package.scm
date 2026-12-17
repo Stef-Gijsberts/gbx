@@ -12,6 +12,7 @@
   #:use-module (gnu packages linux)
   #:use-module (gnu packages pkg-config)
   #:use-module (gnu packages version-control)
+  #:use-module (gnu packages terminals)
   #:use-module (gnu packages web)
   #:use-module (gnu packages webkit)
   #:use-module ((guix licenses) #:prefix license:))
@@ -19,19 +20,6 @@
 (define vcs-file?
   (or (git-predicate (dirname (dirname (current-source-directory))))
       (const #t)))
-
-;; The terminal of the UI, built from its TypeScript sources by
-;; tools/build-xterm.
-(define xterm-js-source
-  (let ((version "5.5.0"))
-    (origin
-      (method git-fetch)
-      (uri (git-reference
-            (url "https://github.com/xtermjs/xterm.js")
-            (commit version)))
-      (file-name (git-file-name "xterm.js" version))
-      (sha256
-       (base32 "14n38lqd337qf6msn04rlnk762fzm0fsrxcq2yvbnw4hlihxdgzz")))))
 
 (define-public gbx
   (package
@@ -48,9 +36,6 @@
       #:cargo-test-flags ''("--workspace")
       #:phases
       #~(modify-phases %standard-phases
-          (add-after 'unpack 'build-xterm
-            (lambda _
-              (invoke "sh" "tools/build-xterm" #$xterm-js-source "ui/xterm")))
           ;; File names gbx uses at run time (see src/config.rs).
           (add-before 'build 'set-file-names
             (lambda _
@@ -58,7 +43,7 @@
                     (libexec (string-append #$output "/libexec/gbx")))
                 (setenv "GBX_GIT" #$(file-append git-minimal "/bin/git"))
                 (setenv "GBX_NSENTER" #$(file-append util-linux "/bin/nsenter"))
-                (setenv "GBX_UI_DIR" (string-append share "/ui"))
+                (setenv "GBX_TERMINAL" #$(file-append alacritty "/bin/alacritty"))
                 (setenv "GBX_AGENTS_MODULE" (string-append share "/gbx-agents.scm"))
                 (setenv "GBX_SANDBOX_HELPER" (string-append libexec "/gbx-sandbox"))
                 (setenv "GBX_WINDOW" (string-append libexec "/gbx-window")))))
@@ -77,7 +62,6 @@
           ;; The tests run what was just built, not the installed files.
           (add-before 'check 'use-the-checkout
             (lambda _
-              (setenv "GBX_UI_DIR" (string-append (getcwd) "/ui"))
               (unsetenv "GBX_WINDOW")))
           (replace 'install
             (lambda _
@@ -91,7 +75,6 @@
                 (install-file (string-append "target/" #$(cargo-triplet)
                                              "/release/gbx-sandbox")
                               libexec)
-                (copy-recursively "ui" (string-append share "/ui"))
                 ;; Taken from disk, next to this file, not from the git source.
                 (copy-file #$(local-file "gbx-agents.scm" "gbx-agents.scm")
                            (string-append share "/gbx-agents.scm"))
@@ -103,8 +86,8 @@
                 (mkdir-p completions)
                 (copy-file "completions/gbx.bash"
                            (string-append completions "/gbx"))))))))
-    (native-inputs (list esbuild git-minimal pkg-config))
-    (inputs (cons* git-minimal glib gtk+ libsoup util-linux webkitgtk-for-gtk3
+    (native-inputs (list git-minimal pkg-config))
+    (inputs (cons* git-minimal glib gtk+ libsoup util-linux webkitgtk-for-gtk3 alacritty
                    (cargo-inputs 'gbx #:module '(gbx-crates))))
     (home-page "https://github.com/Stef-Gijsberts/gbx")
     (synopsis "Sandboxes for coding agents using Guix containers")

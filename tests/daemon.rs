@@ -80,12 +80,27 @@ async fn the_ui_needs_the_token_its_own_host_and_origin_and_json() {
     let page = web("GET", "/".into(), h(&[("Cookie", &auth)]), None).await;
     assert_eq!(page.status, 200);
     let csp = page.header("content-security-policy").unwrap();
-    assert!(csp.contains("script-src 'self'") && csp.contains("frame-ancestors 'none'"));
+    assert!(csp.contains("script-src 'none'") && csp.contains("frame-ancestors 'none'"));
     assert_eq!(page.header("x-content-type-options"), Some("nosniff"));
     assert_eq!(web("GET", "/api/sandboxes".into(), h(&[("Cookie", &auth)]), None).await.status, 200);
-    for asset in ["/app.js", "/style.css", "/xterm/xterm.js", "/xterm/xterm.css"] {
-        assert_eq!(web("GET", asset.into(), h(&[("Cookie", &auth)]), None).await.status, 200, "{asset}");
-    }
+    assert!(page.text.contains("Repository path"));
+    assert_eq!(web("GET", "/style.css".into(), h(&[("Cookie", &auth)]), None).await.status, 200);
+    assert_eq!(web("GET", "/app.js".into(), h(&[("Cookie", &auth)]), None).await.status, 404);
+
+    let form = |origin: &str| {
+        let origin = origin.to_owned();
+        let auth = auth.clone();
+        async move {
+            call_raw(To::Port(port), "POST", "/actions",
+                &[("Cookie", &auth), ("Origin", &origin), ("Content-Type", "application/x-www-form-urlencoded")],
+                Some("action=policy-default&preset=balanced&view=settings")).await
+        }
+    };
+    assert_eq!(form("http://evil.example").await.status, 403);
+    let response = form(&origin).await;
+    assert_eq!(response.status, 303, "{}", response.text);
+    assert_eq!(response.header("location"), Some("/?view=settings"));
+    assert_eq!(t.unix("GET", "/api/policy", None).await.json["default"], "balanced");
 
     let change = json!({ "preset": "llm-only" });
     let json_type = ("Content-Type", "application/json");

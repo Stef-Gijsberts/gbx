@@ -1,0 +1,887 @@
+// SPDX-License-Identifier: MIT
+
+use std::fmt::Write as _;
+
+use super::*;
+
+type Fields = HashMap<String, String>;
+
+fn html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or("")
+}
+
+fn field<'a>(fields: &'a Fields, key: &str) -> &'a str {
+    fields.get(key).map_or("", String::as_str)
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+pub(super) fn page_url<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs.into_iter().filter(|(_, value)| !value.is_empty()))
+        .finish();
+    if query.is_empty() {
+        "/".into()
+    } else {
+        format!("/?{query}")
+    }
+}
+
+fn segment(value: &str) -> String {
+    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
+fn link(url: &str, title: &str) -> String {
+    format!("<a href=\"{}\">{}</a>", html(url), html(title))
+}
+
+fn hidden(name: &str, value: &str) -> String {
+    format!(
+        "<input type=\"hidden\" name=\"{name}\" value=\"{}\">",
+        html(value)
+    )
+}
+
+fn select<'a>(
+    name: &str,
+    options: impl IntoIterator<Item = (&'a str, &'a str)>,
+    selected: &str,
+) -> String {
+    let mut out = format!("<select name=\"{name}\">");
+    for (value, label) in options {
+        let marker = if value == selected { " selected" } else { "" };
+        let _ = write!(
+            out,
+            "<option value=\"{}\"{marker}>{}</option>",
+            html(value),
+            html(label)
+        );
+    }
+    out.push_str("</select>");
+    out
+}
+
+fn form(action: &str, args: &[(&str, &str)], controls: &str, button: &str) -> String {
+    let fields = args
+        .iter()
+        .map(|(key, value)| hidden(key, value))
+        .collect::<String>();
+    format!(
+        "<form method=\"post\" action=\"/actions\">{}{fields}{controls}<button>{}</button></form>",
+        hidden("action", action),
+        html(button)
+    )
+}
+
+fn confirm(label: &str, form: &str) -> String {
+    format!(
+        "<details><summary>{}</summary>{form}</details>",
+        html(label)
+    )
+}
+
+fn page(status: u16, title: &str, nav: &str, content: &str) -> Response<Body> {
+    let title = html(title);
+    let out = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+        <title>{title} · gbx</title><link rel=\"stylesheet\" href=\"/style.css\"></head>\
+        <body><header><a class=\"brand\" href=\"/\">gbx</a><nav aria-label=\"Global\">\
+        <a href=\"/?view=settings\">Settings</a></nav></header>\
+        <div class=\"layout\">{nav}<main id=\"main\">{content}</main></div></body></html>"
+    );
+    builder(status)
+        .header("Content-Type", "text/html; charset=utf-8")
+        .body(full(out))
+        .unwrap()
+}
+
+fn redirect(location: &str) -> Response<Body> {
+    builder(303)
+        .header("Location", location)
+        .body(full(Bytes::new()))
+        .unwrap()
+}
+
+impl Daemon {
+    async fn web_api(&self, method: Method, path: &str, q: Fields, body: Value) -> Result<Value> {
+        let (status, data) = self.web_response(method, path, q, body).await?;
+        if status.is_success() {
+            Ok(data)
+        } else {
+            Err(fail(
+                status.as_u16(),
+                data["error"]
+                    .as_str()
+                    .or(data["message"].as_str())
+                    .unwrap_or_else(|| status.canonical_reason().unwrap_or("Request failed")),
+            ))
+        }
+    }
+
+    async fn web_response(
+        &self,
+        method: Method,
+        path: &str,
+        q: Fields,
+        body: Value,
+    ) -> Result<(hyper::StatusCode, Value)> {
+        let response = self.dispatch(method, path, q, body, false).await?;
+        let status = response.status();
+        let data = response.into_body().collect().await.unwrap().to_bytes();
+        let data = serde_json::from_slice(&data).map_err(|e| fail(500, e.to_string()))?;
+        Ok((status, data))
+    }
+
+    async fn web_get(&self, path: &str, q: &[(&str, &str)]) -> Result<Value> {
+        self.web_api(
+            Method::GET,
+            path,
+            q.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            Value::Null,
+        )
+        .await
+    }
+
+    pub(super) async fn web_action(&self, req: Request<Incoming>) -> Result<Response<Body>> {
+        let data = Self::read_body(req).await?;
+        let values: Fields = url::form_urlencoded::parse(&data).into_owned().collect();
+        let get = |key| field(&values, key);
+        let (project, name, view) = (get("project"), get("sandbox"), get("view"));
+        let back = page_url([
+            ("project", project),
+            ("sandbox", name),
+            ("view", view),
+            ("branch", get("branch")),
+        ]);
+        let result = self.apply_form(&values, &back).await;
+        Ok(result.unwrap_or_else(|err| {
+            page(
+                err.status,
+                "Request failed",
+                "",
+                &format!(
+                    "<h1>Request failed</h1><p role=\"alert\">{}</p>{}",
+                    html(&err.message),
+                    link(&back, "Back")
+                ),
+            )
+        }))
+    }
+
+    async fn apply_form(&self, values: &Fields, back: &str) -> Result<Response<Body>> {
+        let get = |key| field(values, key);
+        let (action, project, name) = (get("action"), get("project"), get("sandbox"));
+        let sandbox = format!("sandboxes/{}", segment(name));
+        let session = format!("sessions/{}", segment(get("session")));
+        let issue = format!("backlog/{}", segment(get("issue")));
+        let mut method = Method::POST;
+        let mut location = back.to_owned();
+        let (path, body) = match action {
+            "add-project" => ("projects".into(), json!({"path": get("path")})),
+            "remove-project" => {
+                location = "/".into();
+                (
+                    "projects/remove".into(),
+                    json!({"path": project, "deleteSandboxes": true}),
+                )
+            }
+            "project-settings" => (
+                "projects/settings".into(),
+                json!({
+                    "path": project, "delivery": get("delivery"), "agent": get("agent"),
+                    "parallel": get("parallel"), "paused": get("paused") == "yes"
+                }),
+            ),
+            "environment" => (
+                "projects/environment".into(),
+                json!({"path": project, "environment": get("environment")}),
+            ),
+            "launch" => (
+                "sandboxes".into(),
+                json!({
+                    "project": project, "agent": get("agent"), "name": get("name"), "defaultBase": true,
+                    "baseBranch": Some(get("base")).filter(|s| !s.is_empty()),
+                    "network": get("offline") != "yes"
+                }),
+            ),
+            "rename" => (format!("{sandbox}/rename"), json!({"label": get("label")})),
+            "remove-sandbox" => {
+                method = Method::DELETE;
+                location = page_url([("project", project)]);
+                (sandbox, json!({}))
+            }
+            "stop" | "push" => (format!("{sandbox}/{action}"), json!({})),
+            "new-session" => (
+                format!("{sandbox}/sessions"),
+                json!({
+                    "command": if get("shell") == "yes" { json!(["bash", "-l"]) } else { Value::Null },
+                    "cols": 120, "rows": 32
+                }),
+            ),
+            "kill" => (format!("{session}/kill"), json!({})),
+            "open-terminal" => {
+                self.session_entry(get("session"))?;
+                let mut child = std::process::Command::new(config::TOOLS.terminal)
+                    .args([
+                        "-T",
+                        "gbx terminal",
+                        "-o",
+                        r#"terminal.osc52="Disabled""#,
+                        "-e",
+                    ])
+                    .arg(std::env::current_exe()?)
+                    .args(["terminal", get("session")])
+                    .env("GBX_HOME", self.state.canonicalize()?)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .map_err(|e| fail(503, format!("Could not open the terminal: {e}")))?;
+                std::thread::spawn(move || child.wait());
+                return Ok(redirect(back));
+            }
+            "login" => {
+                let cols =
+                    config::login(get("service"))
+                        .map_or(200, |login| if login.wide { 500 } else { 200 });
+                (
+                    "login".into(),
+                    json!({"service": get("service"), "cols": cols, "rows": 24}),
+                )
+            }
+            "add-issue" | "edit-issue" => (
+                if action == "add-issue" {
+                    "backlog".into()
+                } else {
+                    issue
+                },
+                json!({"project": project, "text": get("text"), "agent": get("agent"), "delivery": get("delivery")}),
+            ),
+            "delete-issue" => {
+                method = Method::DELETE;
+                (issue, json!({}))
+            }
+            "merge" | "delete-branch" => {
+                location = page_url([("project", project), ("sandbox", name), ("view", "review")]);
+                (
+                    format!("{sandbox}/{action}"),
+                    json!({"branch": get("branch")}),
+                )
+            }
+            "accept" => {
+                let (status, result) = self
+                    .web_response(
+                        Method::POST,
+                        &format!("{sandbox}/accept"),
+                        Fields::new(),
+                        json!({"force": get("force") == "yes"}),
+                    )
+                    .await?;
+                if status.is_success() {
+                    return Ok(redirect(back));
+                }
+                let message = text(&result, "message");
+                if list(&result["host"]).is_empty() {
+                    return Err(fail(status.as_u16(), message));
+                }
+                let args = [
+                    ("project", project),
+                    ("sandbox", name),
+                    ("view", "review"),
+                    ("force", "yes"),
+                ];
+                return Ok(page(
+                    409,
+                    "Confirm merge",
+                    "",
+                    &format!(
+                        "<h1>Confirm merge</h1><p>{}</p>{} {}",
+                        html(message),
+                        form("accept", &args, "", "Accept and merge"),
+                        link(back, "Back")
+                    ),
+                ));
+            }
+            "send-back" => (format!("{sandbox}/send-back"), json!({"text": get("text")})),
+            "save-secret" => (
+                "secrets".into(),
+                json!({"service": get("service"), "value": get("value")}),
+            ),
+            "remove-secret" => ("secrets/remove".into(), json!({"service": get("service")})),
+            "policy-default" => ("policy/default".into(), json!({"preset": get("preset")})),
+            "policy-reset" => ("policy/reset".into(), json!({})),
+            "remove-rule" => ("policy/remove-rule".into(), json!({"id": get("id")})),
+            "add-rule" => (
+                "policy/rules".into(),
+                json!({
+                    "action": get("decision"), "sandbox": get("scope"),
+                    "resources": get("resource").split(',').map(str::trim).filter(|r| !r.is_empty()).collect::<Vec<_>>()
+                }),
+            ),
+            _ => return Err(fail(404, "Unknown action")),
+        };
+        let result = self.web_api(method, &path, Fields::new(), body).await?;
+        match action {
+            "add-project" => location = page_url([("project", text(&result, "path"))]),
+            "launch" => {
+                let name = text(&result, "name");
+                location = page_url([("project", project), ("sandbox", name)]);
+                let result = self
+                    .web_api(
+                        Method::POST,
+                        &format!("sandboxes/{}/sessions", segment(name)),
+                        Fields::new(),
+                        json!({"cols": 120, "rows": 32}),
+                    )
+                    .await;
+                if let Err(error) = result {
+                    return Ok(page(
+                        error.status,
+                        "Could not start the session",
+                        "",
+                        &format!(
+                            "<h1>Could not start the session</h1><p role=\"alert\">{}</p>{}",
+                            html(&error.message),
+                            link(&location, "View sandbox")
+                        ),
+                    ));
+                }
+            }
+            "login" => {
+                location = page_url([("view", "settings"), ("session", text(&result, "id"))])
+            }
+            _ => {}
+        }
+        Ok(redirect(&location))
+    }
+
+    pub(super) async fn web_page(&self, q: Fields) -> Result<Response<Body>> {
+        let (project, sandbox, view) = (
+            field(&q, "project"),
+            field(&q, "sandbox"),
+            field(&q, "view"),
+        );
+        let projects = self.projects();
+        let mut nav = String::from("<aside><nav aria-label=\"Projects\"><h2>Projects</h2><ul>");
+        for item in &projects {
+            let path = text(item, "path");
+            let class = if path == project {
+                " class=\"selected\""
+            } else {
+                ""
+            };
+            let _ = write!(
+                nav,
+                "<li{class}>{}</li>",
+                link(&page_url([("project", path)]), text(item, "name"))
+            );
+        }
+        let _ = write!(
+            nav,
+            "</ul></nav>{}{}</aside>",
+            form(
+                "add-project",
+                &[],
+                "<label>Repository path <input name=\"path\" required></label>",
+                "Add project"
+            ),
+            link("/?view=repositories", "Find repositories")
+        );
+        let (title, content): (String, String) = match view {
+            "settings" => ("Settings".into(), self.settings(field(&q, "session")).await?),
+            "repositories" => ("Find repositories".into(), self.repositories(field(&q, "scope")).await?),
+            _ if !sandbox.is_empty() => {
+                self.sandbox(sandbox)?;
+                let item = self.summary(sandbox).await?;
+                (text(&item, "label").into(), self.sandbox_page(&item, view, field(&q, "branch")).await?)
+            }
+            _ => match projects.iter().find(|p| text(p, "path") == project) {
+                Some(item) => (text(item, "name").into(), self.project_page(item, view).await?),
+                None => ("Projects".into(), "<h1>Projects</h1><p>Select a repository or add a project to start an agent.</p>".into()),
+            },
+        };
+        Ok(page(200, &title, &nav, &content))
+    }
+
+    async fn repositories(&self, scope: &str) -> Result<String> {
+        let entries = self.web_get("repositories", &[("scope", scope)]).await?;
+        let mut out = format!(
+            "<h1>Find repositories</h1><nav>{} {}</nav>",
+            link("/?view=repositories", "Home directory"),
+            link("/?view=repositories&scope=outside", "Other directories")
+        );
+        for item in list(&entries) {
+            let path = text(item, "path");
+            let _ = write!(
+                out,
+                "<div class=\"row\"><div><strong>{}</strong><br><code>{}</code></div>{}</div>",
+                html(text(item, "name")),
+                html(path),
+                form("add-project", &[("path", path)], "", "Add")
+            );
+        }
+        if list(&entries).is_empty() {
+            out.push_str("<p>No repositories found.</p>");
+        }
+        Ok(out)
+    }
+
+    async fn project_page(&self, item: &Value, view: &str) -> Result<String> {
+        let project = text(item, "path");
+        let project_args = [("project", project)];
+        let settings_args = [("project", project), ("view", "project-settings")];
+        let mut out = format!(
+            "<h1>{}</h1><p><code>{}</code></p><nav>{} {} {}</nav>",
+            html(text(item, "name")),
+            html(project),
+            link(&page_url(project_args), "Project"),
+            link(&page_url(settings_args), "Project settings"),
+            link(&page_url([("project", project), ("view", view)]), "Refresh")
+        );
+        let agent = agent_options(text(item, "agent"), true);
+        let delivery = delivery_options(text(item, "delivery"));
+        if view == "project-settings" {
+            let options = [
+                ("automatic", "Automatic"),
+                ("none", "Standard packages"),
+                ("manifest.scm", "manifest.scm"),
+                ("guix.scm", "guix.scm"),
+            ];
+            let environment = text(item, "environment");
+            let options = options.into_iter().filter(|(name, _)| {
+                matches!(*name, "automatic" | "none")
+                    || *name == environment
+                    || list(&item["manifests"]).iter().any(|m| m == name)
+            });
+            let paused = if item["paused"] == true {
+                " checked"
+            } else {
+                ""
+            };
+            let _ = write!(out, "<h2>Environment</h2>{}<h2>Issue defaults</h2>{}{}",
+                form("environment", &settings_args,
+                    &format!("<label>Packages {}</label>", select("environment", options, environment)), "Save environment"),
+                form("project-settings", &settings_args, &format!(
+                    "<label>Agent {agent}</label><label>Review {delivery}</label>\
+                     <label>Agents at a time <input name=\"parallel\" type=\"number\" min=\"1\" max=\"8\" required value=\"{}\"></label>\
+                     <label><input type=\"checkbox\" name=\"paused\" value=\"yes\"{paused}> Pause queue</label>", item["parallel"]), "Save issue defaults"),
+                confirm("Remove project", &form("remove-project", &settings_args,
+                    "<p>Deletes the project's sandboxes and queued issues.</p>", "Remove project and sandboxes")));
+            return Ok(out);
+        }
+        if item["missing"] == true {
+            out.push_str("<p>Repository directory is missing.</p>");
+        } else {
+            let branches = self
+                .web_get("projects/branches", &[("path", project)])
+                .await?;
+            let base = select(
+                "base",
+                std::iter::once(("", "Automatic")).chain(
+                    list(&branches["branches"])
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|name| (name, name)),
+                ),
+                "",
+            );
+            let _ = write!(out, "<section class=\"panel\"><h2>Launch agent</h2>{}</section>\
+                <section class=\"panel\"><h2>New issue</h2>{}</section>",
+                form("launch", &project_args, &format!("<label>Agent {}</label><label>Base branch {base}</label>\
+                    <label>Sandbox name <input name=\"name\" placeholder=\"Automatic\"></label>\
+                    <label><input type=\"checkbox\" name=\"offline\" value=\"yes\"> Offline</label>", agent_options("codex", false)), "Launch"),
+                form("add-issue", &project_args, &format!("<label>Description <textarea name=\"text\" maxlength=\"20000\" required></textarea></label>\
+                    <label>Agent {agent}</label><label>Review {delivery}</label>"), "Queue issue"));
+        }
+        let _ = write!(
+            out,
+            "<h2>Queue{}</h2>",
+            if item["paused"] == true {
+                " (paused)"
+            } else {
+                ""
+            }
+        );
+        let backlog = self.backlog.list();
+        for issue in backlog.iter().filter(|i| text(i, "project") == project) {
+            let args = [("project", project), ("issue", text(issue, "id"))];
+            let _ = write!(out, "<details class=\"panel\"><summary>{}</summary><p>{}</p>{}{}</details>",
+                html(text(issue, "text").lines().next().unwrap_or("Issue")), html(text(issue, "blocked")),
+                form("edit-issue", &args, &format!("<label>Description <textarea name=\"text\" maxlength=\"20000\" required>{}</textarea></label>\
+                    <label>Agent {}</label><label>Review {}</label>", html(text(issue, "text")),
+                    agent_options(text(issue, "agent"), true), delivery_options(text(issue, "delivery"))), "Save issue"),
+                confirm("Delete issue", &form("delete-issue", &args, "", "Delete issue")));
+        }
+        out.push_str("<h2>Sandboxes</h2>");
+        for meta in self
+            .sandboxes
+            .saved_sandboxes()
+            .into_iter()
+            .filter(|m| m.project.as_deref() == Some(project))
+        {
+            let label = meta.label.as_deref().unwrap_or(&meta.name);
+            let item = self.summary(&meta.name).await?;
+            let status = item["state"]
+                .as_str()
+                .unwrap_or_else(|| text(&item, "status"));
+            let _ = write!(
+                out,
+                "<div class=\"row\">{} <span>{} · {}</span></div>",
+                link(
+                    &page_url([("project", project), ("sandbox", &meta.name)]),
+                    label
+                ),
+                html(&meta.agent),
+                html(status)
+            );
+        }
+        Ok(out)
+    }
+
+    async fn sandbox_page(&self, item: &Value, view: &str, branch: &str) -> Result<String> {
+        let project = text(item, "project");
+        let name = text(item, "name");
+        let args = [("project", project), ("sandbox", name), ("view", view)];
+        let url = |view| page_url([("project", project), ("sandbox", name), ("view", view)]);
+        let mut out = format!(
+            "<h1>{}</h1><p>{} · {}</p><nav>{} {} {} {} {} {}</nav>",
+            html(text(item, "label")),
+            html(text(item, "agent")),
+            html(
+                item["state"]
+                    .as_str()
+                    .unwrap_or_else(|| text(item, "status"))
+            ),
+            link(&page_url([("project", project)]), "Project"),
+            link(&url(""), "Terminal"),
+            link(&url("review"), "Review"),
+            link(&url("network"), "Network"),
+            link(&url("activity"), "Activity"),
+            link(&url(view), "Refresh")
+        );
+        if let Some(error) = item["error"].as_str() {
+            let _ = write!(out, "<p role=\"alert\">{}</p>", html(error));
+            if item["suggestStandardPackages"] == true {
+                out.push_str("<p>Try the standard packages in Project settings before launching a replacement sandbox.</p>");
+            }
+        }
+        match view {
+            "network" => {
+                let entries = self.network(Some(name), 200);
+                out.push_str("<h2>Network connections</h2>");
+                for entry in &entries {
+                    let host = text(entry, "host");
+                    let port = entry["port"].as_u64().unwrap_or(443);
+                    let resource = if matches!(port, 80 | 443) {
+                        host.to_owned()
+                    } else {
+                        format!("{host}:{port}")
+                    };
+                    let _ = write!(
+                        out,
+                        "<div class=\"row\"><div><strong>{}</strong> · {}<br>{}</div>",
+                        html(&resource),
+                        html(text(entry, "decision")),
+                        html(text(entry, "rule"))
+                    );
+                    if entry["decision"] == "deny"
+                        && text(entry, "rule").contains("not allowed by policy")
+                    {
+                        let allow = [
+                            ("project", project),
+                            ("sandbox", name),
+                            ("view", view),
+                            ("decision", "allow"),
+                            ("resource", resource.as_str()),
+                        ];
+                        let local = [allow.as_slice(), &[("scope", name)]].concat();
+                        let _ = write!(
+                            out,
+                            "{} {}",
+                            confirm(
+                                "Allow here",
+                                &form("add-rule", &local, "", "Allow for this sandbox")
+                            ),
+                            confirm(
+                                "Allow everywhere",
+                                &form("add-rule", &allow, "", "Allow for all sandboxes")
+                            )
+                        );
+                    }
+                    out.push_str("</div>");
+                }
+                if entries.is_empty() {
+                    out.push_str("<p>No connections yet.</p>");
+                }
+            }
+            "activity" => out.push_str(&activity(&self.audit_entries(Some(name), 100))),
+            "review" => {
+                let branches = list(&item["branches"]);
+                out.push_str("<h2>Review</h2>");
+                if let Some(issue) = item["issue"].as_str() {
+                    let _ = write!(out, "<p class=\"preserve\">{}</p>", html(issue));
+                    if let Some(url) = item["artifact"]["url"]
+                        .as_str()
+                        .filter(|url| url.starts_with("http://localhost:"))
+                    {
+                        let _ = write!(out, "<p>{}</p><iframe title=\"Result\" sandbox=\"allow-scripts allow-forms allow-modals\" src=\"{}\"></iframe>",
+                            link(url, "Open result"), html(url));
+                    }
+                    if !matches!(text(item, "state"), "merged" | "merging") {
+                        let _ = write!(out, "{}{}",
+                            form("accept", &args, "", "Accept issue"),
+                            form("send-back", &args, "<label>Feedback <textarea name=\"text\" maxlength=\"20000\" required></textarea></label>", "Send back"));
+                    }
+                }
+                if branches.is_empty() {
+                    out.push_str("<p>No published branches yet.</p>");
+                }
+                for b in branches {
+                    let name = text(b, "branch");
+                    let _ = write!(
+                        out,
+                        "<p>{}</p>",
+                        link(
+                            &page_url([
+                                ("project", project),
+                                ("sandbox", text(item, "name")),
+                                ("view", "review"),
+                                ("branch", name)
+                            ]),
+                            name
+                        )
+                    );
+                }
+                if !branch.is_empty() && branches.iter().any(|b| text(b, "branch") == branch) {
+                    let diff = self
+                        .web_get(
+                            &format!("sandboxes/{}/diff", segment(name)),
+                            &[("branch", branch)],
+                        )
+                        .await?;
+                    let branch_args = [args.as_slice(), &[("branch", branch)]].concat();
+                    let _ = write!(out, "<h3>{}</h3><ul>", html(branch));
+                    for commit in list(&diff["commits"]) {
+                        let _ = write!(
+                            out,
+                            "<li><code>{}</code> {}</li>",
+                            html(text(commit, "sha").get(..8).unwrap_or("")),
+                            html(text(commit, "subject"))
+                        );
+                    }
+                    out.push_str("</ul><ul>");
+                    for file in list(&diff["files"]) {
+                        let notice = if file["runsOnHost"] == true {
+                            " · Runs on the host"
+                        } else {
+                            ""
+                        };
+                        let _ = write!(
+                            out,
+                            "<li><code>{}</code>{notice}</li>",
+                            html(text(file, "file"))
+                        );
+                    }
+                    let _ = write!(
+                        out,
+                        "</ul>{}{}<pre>{}</pre>",
+                        confirm(
+                            "Merge branch",
+                            &form("merge", &branch_args, "", "Merge into project")
+                        ),
+                        confirm(
+                            "Delete branch",
+                            &form("delete-branch", &branch_args, "", "Delete published branch")
+                        ),
+                        html(text(&diff, "patch"))
+                    );
+                    if diff["truncated"] == true {
+                        out.push_str("<p>The diff is truncated. View the full diff with Git.</p>");
+                    }
+                }
+            }
+            _ => {
+                out.push_str("<h2>Terminal sessions</h2>");
+                for session in list(&item["sessions"]) {
+                    out.push_str(&terminal_controls(session, &args));
+                }
+                let shell = [args.as_slice(), &[("shell", "yes")]].concat();
+                let _ = write!(
+                    out,
+                    "<div class=\"actions\">{}{}</div>",
+                    form("new-session", &args, "", "Start agent terminal"),
+                    form("new-session", &shell, "", "Start shell")
+                );
+                let _ = write!(
+                    out,
+                    "<h2>Sandbox controls</h2>{}<div class=\"actions\">{}{}{}</div>",
+                    form(
+                        "rename",
+                        &args,
+                        &format!(
+                            "<label>Name <input name=\"label\" value=\"{}\" required></label>",
+                            html(text(item, "label"))
+                        ),
+                        "Rename"
+                    ),
+                    form("push", &args, "", "Publish branches"),
+                    form("stop", &args, "", "Stop sandbox"),
+                    confirm(
+                        "Delete sandbox",
+                        &form("remove-sandbox", &args, "", "Delete sandbox")
+                    )
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    async fn settings(&self, session: &str) -> Result<String> {
+        let args = [("view", "settings")];
+        let mut out = String::from("<h1>Settings</h1><h2>Credentials</h2>");
+        let active = self
+            .sandboxes
+            .peek_rt(LOGIN_NAME, |runtime| {
+                runtime
+                    .sessions
+                    .last()
+                    .filter(|session| session.code().is_none())
+                    .cloned()
+            })
+            .flatten();
+        let launch = self
+            .session_entry(session)
+            .ok()
+            .filter(|(name, _, _)| name == LOGIN_NAME)
+            .map(|(_, session, _)| session);
+        if let Some(session) = launch.or(active) {
+            out.push_str(&terminal_controls(&session.summary(), &args));
+        }
+        for login in LOGINS {
+            let fields = [("view", "settings"), ("service", login.service)];
+            let _ = write!(
+                out,
+                "<div class=\"row\"><div><strong>{}</strong><br>{}</div>{}</div>",
+                html(login.label),
+                html(login.hint.unwrap_or("")),
+                form("login", &fields, "", "Sign in")
+            );
+        }
+        let secrets = self.web_get("secrets", &[]).await?;
+        for service in list(&secrets) {
+            let id = text(service, "service");
+            let fields = [("view", "settings"), ("service", id)];
+            let _ = write!(
+                out,
+                "<details class=\"panel\"><summary>{} · {}</summary>",
+                html(id),
+                if service["set"] == true {
+                    "Configured"
+                } else {
+                    "Unset"
+                }
+            );
+            if service["structured"] != true {
+                out.push_str(&form("save-secret", &fields,
+                    "<label>Secret <input name=\"value\" type=\"password\" autocomplete=\"off\" required></label>", "Save secret"));
+            }
+            if service["set"] == true {
+                out.push_str(&confirm(
+                    "Remove credentials",
+                    &form("remove-secret", &fields, "", "Remove credentials"),
+                ));
+            }
+            out.push_str("</details>");
+        }
+        let policy = self.web_get("policy", &[]).await?;
+        let _ = write!(out, "<h2>Network policy</h2>{}{}{}",
+            form("policy-default", &args, &format!("<label>Default policy {}</label>",
+                select("preset", PRESET_NAMES.iter().map(|name| (*name, *name)), text(&policy, "default"))), "Save policy"),
+            form("add-rule", &args, "<label>Decision <select name=\"decision\"><option>allow</option><option>deny</option></select></label>\
+                <label>Hosts <input name=\"resource\" placeholder=\"example.com\" required></label>\
+                <label>Sandbox (optional) <input name=\"scope\"></label>", "Add network rule"),
+            confirm("Reset policy", &form("policy-reset", &args, "", "Reset policy")));
+        for rule in list(&policy["rules"]) {
+            let fields = [("view", "settings"), ("id", text(rule, "id"))];
+            let _ = write!(
+                out,
+                "<div class=\"row\"><code>{}</code>{}</div>",
+                html(&rule.to_string()),
+                form("remove-rule", &fields, "", "Remove rule")
+            );
+        }
+        out.push_str(&activity(&self.audit_entries(None, 100)));
+        Ok(out)
+    }
+}
+
+fn agent_options(selected: &str, issues_only: bool) -> String {
+    select(
+        "agent",
+        AGENTS
+            .iter()
+            .filter(|a| !issues_only || a.issue.is_some())
+            .map(|a| (a.name, a.name)),
+        selected,
+    )
+}
+
+fn delivery_options(selected: &str) -> String {
+    select(
+        "delivery",
+        [
+            ("merge", "Merge automatically"),
+            ("artifact", "Review result"),
+            ("code", "Review code"),
+        ],
+        selected,
+    )
+}
+
+fn terminal_controls(session: &Value, args: &[(&str, &str)]) -> String {
+    let id = text(session, "id");
+    let fields = [args, &[("session", id)]].concat();
+    let label = html(text(session, "label"));
+    if session["running"] != true {
+        return format!(
+            "<div class=\"row\"><strong>{label}</strong> Exited ({})</div>",
+            session["code"]
+        );
+    }
+    format!("<div class=\"row\"><div><strong>{label}</strong><br><code>gbx terminal {}</code></div>{}{}</div>",
+        html(id), form("open-terminal", &fields, "", "Open terminal"),
+        confirm("End session", &form("kill", &fields, "", "End session")))
+}
+
+fn activity(entries: &[Value]) -> String {
+    let mut out = String::from("<h2>Activity</h2><table><thead><tr><th>Time</th><th>Event</th><th>Details</th></tr></thead><tbody>");
+    for entry in entries.iter().rev() {
+        let mut details = entry.clone();
+        if let Some(details) = details.as_object_mut() {
+            details.shift_remove("time");
+            details.shift_remove("event");
+        }
+        let _ = write!(
+            out,
+            "<tr><td>{}</td><td>{}</td><td><code>{}</code></td></tr>",
+            html(text(entry, "time")),
+            html(text(entry, "event")),
+            html(&details.to_string())
+        );
+    }
+    out.push_str("</tbody></table>");
+    out
+}

@@ -14,6 +14,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Tools {
     pub git: &'static str,
     pub nsenter: &'static str,
+    pub terminal: &'static str,
     /// Always the user's own guix, so that sandboxes use what they pulled.
     pub guix: &'static str,
 }
@@ -21,6 +22,7 @@ pub struct Tools {
 pub const TOOLS: Tools = Tools {
     git: match option_env!("GBX_GIT") { Some(p) => p, None => "git" },
     nsenter: match option_env!("GBX_NSENTER") { Some(p) => p, None => "nsenter" },
+    terminal: match option_env!("GBX_TERMINAL") { Some(p) => p, None => "alacritty" },
     guix: "guix",
 };
 
@@ -29,14 +31,6 @@ const SOURCE: &str = env!("CARGO_MANIFEST_DIR");
 
 fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
-}
-
-/// The web UI: the files the daemon serves.
-pub fn ui_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("GBX_UI_DIR") {
-        return dir.into();
-    }
-    PathBuf::from(option_env!("GBX_UI_DIR").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/ui")))
 }
 
 /// The Guix module with the agents' packages.
@@ -131,8 +125,6 @@ pub struct Agent {
 pub static AGENTS: &[Agent] = &[
     Agent { name: "claude", command: "claude", package: Some("claude-code"), args: &["--dangerously-skip-permissions"],
             issue: Some(|t| vec![t.to_string()]) },
-    // xterm sends one mouse report per wheel event. Scroll several transcript
-    // rows per report in Codex's fullscreen view.
     Agent { name: "codex", command: "codex", package: Some("codex"),
             args: &["--dangerously-bypass-approvals-and-sandbox", "-c", "tui.mouse_scroll_speed=3.0"],
             issue: Some(|t| vec![t.to_string()]) },

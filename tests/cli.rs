@@ -75,7 +75,7 @@ fn the_cli_opens_the_requested_or_current_repository_in_the_desktop_app() {
     let login = tokio::runtime::Runtime::new().unwrap().block_on(
         call(To::Port(link.port().unwrap()), "GET", &format!("{}?{}", link.path(), link.query().unwrap()), &[], None));
     assert_eq!(login.status, 303);
-    assert_eq!(login.header("location").unwrap(), format!("/#project={}", url::form_urlencoded::byte_serialize(s(&explicit).as_bytes()).collect::<String>()));
+    assert_eq!(login.header("location").unwrap(), format!("/?{}", url::form_urlencoded::Serializer::new(String::new()).append_pair("project", &s(&explicit)).finish()));
     fs::remove_file(&opened).unwrap();
     gbx(&[], &current, &env);
     assert_eq!(project_of(&read_link()), Some(s(&current)));

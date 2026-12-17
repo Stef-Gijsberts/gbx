@@ -7,11 +7,9 @@
 // It only answers:
 //   - on 127.0.0.1, with a Host header naming that address (no DNS rebinding);
 //   - with a cookie holding a random token, set by the link 'gbx ui' opens;
-//   - for changes, with a JSON body and the UI's own Origin (no cross-site
-//     requests);
-// and its pages run only their own scripts (Content-Security-Policy), and put
-// what sandboxes write (branch names, commit messages, hosts) into the page as
-// text, never as markup.  Sandboxes cannot reach it: the proxy refuses its port.
+//   - its own Origin for changes, with JSON for the API and form data for the UI.
+// Sandbox output is escaped before it goes into HTML. Sandboxes cannot reach
+// the UI because the proxy refuses its port.
 
 use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
@@ -48,22 +46,14 @@ const MAX_BODY: usize = 1024 * 1024;
 
 pub type Body = BoxBody<Bytes, Infallible>;
 
-const STATIC: &[(&str, &str, &str)] = &[
-    ("/", "index.html", "text/html; charset=utf-8"),
-    ("/app.js", "app.js", "text/javascript; charset=utf-8"),
-    ("/style.css", "style.css", "text/css; charset=utf-8"),
-    // Built from source by tools/build-xterm.
-    ("/xterm/xterm.js", "xterm/xterm.js", "text/javascript; charset=utf-8"),
-    ("/xterm/xterm.css", "xterm/xterm.css", "text/css; charset=utf-8"),
-];
+mod web;
 
 pub const SECURITY_HEADERS: &[(&str, &str)] = &[
-    // xterm.js sets styles from script; scripts and connections stay our own.
-    ("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; \
+    ("Content-Security-Policy", "default-src 'none'; script-src 'none'; style-src 'self'; \
+connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'self'; \
 frame-ancestors 'none'; frame-src http://localhost:*"),
     ("X-Content-Type-Options", "nosniff"),
-    ("Referrer-Policy", "no-referrer"),
+    ("Referrer-Policy", "same-origin"),
     ("Cross-Origin-Opener-Policy", "same-origin"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
     ("Cache-Control", "no-store"),
@@ -368,11 +358,17 @@ impl Daemon {
             return Err(fail(401, "not signed in: run 'gbx ui' to open the UI"));
         }
         if req.method() != Method::GET && req.method() != Method::HEAD {
-            if !allowed.iter().any(|h| format!("http://{h}") == header("origin")) {
+            if header("origin") != format!("http://{}", header("host")) {
                 return Err(fail(403, "wrong origin"));
             }
-            if !regex::Regex::new(r"^application/json\b").unwrap().is_match(header("content-type")) {
-                return Err(fail(415, "expected JSON"));
+            let expected = if req.uri().path() == "/actions" {
+                "application/x-www-form-urlencoded"
+            } else {
+                "application/json"
+            };
+            let kind = header("content-type").split(';').next().unwrap_or("").trim();
+            if !kind.eq_ignore_ascii_case(expected) {
+                return Err(fail(415, format!("expected {expected}")));
             }
         }
         Ok(false)
@@ -385,10 +381,13 @@ impl Daemon {
                 if self.check_web(&req)? {
                     return self.login(&req);
                 }
-                if req.method() == Method::GET {
-                    if let Some((_, file, kind)) = STATIC.iter().find(|(p, _, _)| *p == req.uri().path()) {
-                        return self.static_file(file, kind);
-                    }
+                match (req.method(), req.uri().path()) {
+                    (&Method::GET, "/") => return self.web_page(query(&req)).await,
+                    (&Method::GET, "/style.css") => return Ok(builder(200)
+                        .header("Content-Type", "text/css; charset=utf-8")
+                        .body(full(include_str!("../ui/style.css"))).unwrap()),
+                    (&Method::POST, "/actions") => return self.web_action(req).await,
+                    _ => {}
                 }
             }
             if !req.uri().path().starts_with("/api/") {
@@ -406,22 +405,18 @@ impl Daemon {
     }
 
     fn login(&self, req: &Request<Incoming>) -> Result<Response<Body>> {
+        if req.method() != Method::GET {
+            return Err(fail(405, "expected GET"));
+        }
         let q = query(req);
         if !same(q.get("token").map(String::as_str).unwrap_or("").as_bytes(), self.token.as_bytes()) {
             return Err(fail(401, "invalid link: run 'gbx ui' again"));
         }
-        let location = match q.get("project") {
-            Some(p) => format!("/#{}", url::form_urlencoded::Serializer::new(String::new()).append_pair("project", p).finish()),
-            None => "/".into(),
-        };
+        let location = web::page_url([("project", q.get("project").map_or("", String::as_str))]);
         Ok(builder(303).header("Location", location)
+            .header("Referrer-Policy", "no-referrer")
             .header("Set-Cookie", format!("gbx_token={}; HttpOnly; SameSite=Strict; Path=/", self.token))
             .body(full(Bytes::new())).unwrap())
-    }
-
-    fn static_file(&self, file: &str, kind: &str) -> Result<Response<Body>> {
-        let data = fs::read(config::ui_dir().join(file)).map_err(|_| fail(404, format!("missing {file}")))?;
-        Ok(builder(200).header("Content-Type", kind).header("Content-Length", data.len()).body(full(data)).unwrap())
     }
 
     fn session_entry(&self, id: &str) -> Result<(String, Arc<pty::Session>, Option<Value>)> {
@@ -436,7 +431,7 @@ impl Daemon {
         self.sandboxes.load(name)
     }
 
-    async fn read_body(req: Request<Incoming>) -> Result<Value> {
+    async fn read_body(req: Request<Incoming>) -> Result<Vec<u8>> {
         let mut body = req.into_body();
         let mut data = Vec::new();
         while let Some(frame) = body.frame().await {
@@ -448,27 +443,37 @@ impl Daemon {
                 }
             }
         }
-        if data.is_empty() {
-            return Ok(json!({}));
-        }
-        let text = String::from_utf8_lossy(&data);
-        serde_json::from_str(&text).map_err(|_| fail(400, "bad JSON"))
+        Ok(data)
     }
 
     async fn api(&self, req: Request<Incoming>, trusted: bool) -> Result<Response<Body>> {
+        let q = query(&req);
+        let path = req.uri().path()["/api/".len()..].to_owned();
+        let method = req.method().clone();
+        let body = if [Method::POST, Method::PUT, Method::DELETE].contains(&method) {
+            let data = Self::read_body(req).await?;
+            if data.is_empty() { json!({}) } else {
+                serde_json::from_slice(&data).map_err(|_| fail(400, "bad JSON"))?
+            }
+        } else {
+            json!({})
+        };
+        self.dispatch(method, &path, q, body, trusted).await
+    }
+
+    async fn dispatch(
+        &self, method: Method, path: &str, q: HashMap<String, String>, body: Value, trusted: bool,
+    ) -> Result<Response<Body>> {
         let mut parts = Vec::new();
-        for p in req.uri().path().split('/').skip(2) {
+        for p in path.split('/') {
             let decoded: Vec<u8> = percent_encoding::percent_decode_str(p).collect();
             parts.push(String::from_utf8(decoded).map_err(|_| fail(400, "bad URL"))?);
         }
         // /sandboxes/NAME/... and /sessions/ID/...: the second part is a parameter.
         let param = ["sandboxes", "sessions", "backlog"].contains(&parts[0].as_str());
-        let route = format!("{} /{}", req.method(), parts.iter().enumerate()
+        let route = format!("{} /{}", method, parts.iter().enumerate()
             .map(|(i, p)| if param && i == 1 { ":" } else { p.as_str() }).collect::<Vec<_>>().join("/"));
-        let q = query(&req);
-        let method = req.method().clone();
-        let body = if [Method::POST, Method::PUT, Method::DELETE].contains(&method) { Self::read_body(req).await? } else { json!({}) };
-        if self.closing.load(Ordering::SeqCst) && method == Method::POST {
+        if self.closing.load(Ordering::SeqCst) && method != Method::GET {
             return Err(fail(503, "gbxd is shutting down"));
         }
         let unix_only = || if trusted { Ok(()) } else { Err(fail(403, "only from the gbx command")) };
@@ -699,7 +704,7 @@ impl Daemon {
                 let Some(data) = body["data"].as_str().filter(|d| d.encode_utf16().count() <= 65536) else {
                     return Err(fail(400, "bad input"));
                 };
-                // binary: each character is one byte (xterm's legacy mouse reports).
+                // Binary input maps each character to one byte.
                 if truthy(&body["binary"]) {
                     session.write(&data.chars().map(|c| c as u32 as u8).collect::<Vec<u8>>());
                 } else {

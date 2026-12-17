@@ -34,8 +34,7 @@ const PASTE_AS_PLAIN_TEXT: &str = "PasteAsPlainText";
 static PORT: AtomicU16 = AtomicU16::new(0);
 
 thread_local! {
-    // Kept for the life of the window, as the C version kept them on the
-    // GtkApplication: dropping them would end the change notifications.
+    // Keep the subscriptions alive for the life of the window.
     static GNOME_APPEARANCE: RefCell<Option<gio::Settings>> = const { RefCell::new(None) };
     static PORTAL_APPEARANCE: RefCell<Option<gio::DBusProxy>> = const { RefCell::new(None) };
 }
@@ -271,8 +270,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    // Tauri insists on an icon at build time; icons/icon.png is a blank
-    // placeholder. Like the C version, leave the window icon to the desktop.
+    // Tauri requires a build-time icon. Leave the runtime icon to the desktop.
     let mut context = tauri::generate_context!();
     context.set_default_window_icon(None);
 
