@@ -253,6 +253,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "libc",
+ "percent-encoding",
  "rcgen",
  "regex",
  "rustls",
