@@ -49,10 +49,10 @@ pub fn agents_module() -> PathBuf {
 /// checkout, the static build (cargo build --target ...) wins over the
 /// plain one, which only works in the tests' local "containers".
 pub fn sandbox_helper() -> PathBuf {
-    if let Some(p) = option_env!("GBX_SANDBOX_HELPER") {
+    if let Ok(p) = std::env::var("GBX_SANDBOX_HELPER") {
         return p.into();
     }
-    if let Ok(p) = std::env::var("GBX_SANDBOX_HELPER") {
+    if let Some(p) = option_env!("GBX_SANDBOX_HELPER") {
         return p.into();
     }
     let Some(dir) = exe_dir() else { return "gbx-sandbox".into() };
@@ -69,6 +69,9 @@ pub fn sandbox_helper() -> PathBuf {
 
 /// The desktop window.
 pub fn native_window() -> PathBuf {
+    if let Some(p) = std::env::var_os("GBX_WINDOW").filter(|p| !p.is_empty()) {
+        return p.into();
+    }
     if let Some(p) = option_env!("GBX_WINDOW") {
         return p.into();
     }

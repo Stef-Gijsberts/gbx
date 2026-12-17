@@ -4,11 +4,12 @@
   #:use-module (guix gexp)
   #:use-module (guix utils)
   #:use-module (guix git-download)
-  #:use-module (guix build-system gnu)
+  #:use-module (guix build-system cargo)
   #:use-module (gnu packages base)
+  #:use-module (gnu packages glib)
+  #:use-module (gnu packages gnome)
   #:use-module (gnu packages gtk)
   #:use-module (gnu packages linux)
-  #:use-module (gnu packages node)
   #:use-module (gnu packages pkg-config)
   #:use-module (gnu packages version-control)
   #:use-module (gnu packages web)
@@ -35,70 +36,76 @@
 (define-public gbx
   (package
     (name "gbx")
-    (version "0.2.0")
+    (version "0.3.0")
     (source (local-file "../.." "gbx-checkout"
                         #:recursive? #t
                         #:select? vcs-file?))
-    (build-system gnu-build-system)
+    (build-system cargo-build-system)
     (arguments
      (list
-      #:tests? #f
+      #:install-source? #f
+      #:cargo-build-flags ''("--release" "--workspace")
+      #:cargo-test-flags ''("--workspace")
       #:phases
       #~(modify-phases %standard-phases
-          (delete 'configure)
-          (replace 'build
+          (add-after 'unpack 'build-xterm
             (lambda _
-              (invoke "sh" "tools/build-xterm" #$xterm-js-source "ui/xterm")
-              (invoke "sh" "-ec"
-                      "flags=$(pkg-config --cflags --libs gio-2.0 gtk+-3.0 webkit2gtk-4.1)
-                       \"$1\" -Wall -Wextra -o gbx-window \"$2\" $flags"
-                      "build-gbx-window" #$(cc-for-target)
-                      #$(local-file "../../native/gbx-window.c"))))
+              (invoke "sh" "tools/build-xterm" #$xterm-js-source "ui/xterm")))
+          ;; File names gbx uses at run time (see src/config.rs).
+          (add-before 'build 'set-file-names
+            (lambda _
+              (let ((share (string-append #$output "/share/gbx"))
+                    (libexec (string-append #$output "/libexec/gbx")))
+                (setenv "GBX_GIT" #$(file-append git-minimal "/bin/git"))
+                (setenv "GBX_NSENTER" #$(file-append util-linux "/bin/nsenter"))
+                (setenv "GBX_UI_DIR" (string-append share "/ui"))
+                (setenv "GBX_AGENTS_MODULE" (string-append share "/gbx-agents.scm"))
+                (setenv "GBX_SANDBOX_HELPER" (string-append libexec "/gbx-sandbox"))
+                (setenv "GBX_WINDOW" (string-append libexec "/gbx-window")))))
+          ;; The helper runs inside sandboxes, without the store items of
+          ;; the host: link it statically.
+          (add-after 'build 'build-helper
+            (lambda _
+              (setenv "RUSTFLAGS"
+                      (string-append (or (getenv "RUSTFLAGS") "")
+                                     " -C target-feature=+crt-static"
+                                     " -C relocation-model=static"))
+              (invoke "cargo" "build" "--offline" "--release"
+                      "--package" "gbx" "--bin" "gbx-sandbox"
+                      "--target" #$(cargo-triplet))))
+          ;; The tests run what was just built, not the installed files.
+          (add-before 'check 'use-the-checkout
+            (lambda _
+              (setenv "GBX_UI_DIR" (string-append (getcwd) "/ui"))
+              (unsetenv "GBX_WINDOW")))
           (replace 'install
             (lambda _
-          (let* ((source (getcwd))
-                 (share (string-append #$output "/share/gbx"))
-                 (bin (string-append #$output "/bin/gbx"))
-                 (libexec (string-append #$output "/libexec"))
-                 (applications (string-append #$output "/share/applications"))
-                 (node #$(file-append node-lts "/bin/node"))
-                 (completions (string-append #$output
-                                             "/share/bash-completion/completions")))
-            ;; The command, the daemon and the proxy (lib), the scripts copied
-            ;; into sandboxes, the UI, and the agents' packages, which
-            ;; sandboxes load from here.
-            (for-each (lambda (dir)
-                        (copy-recursively (string-append source "/" dir)
-                                          (string-append share "/" dir)))
-                      '("lib" "sandbox" "ui"))
-            ;; Taken from disk, next to this file, not from the git source.
-            (copy-file #$(local-file "gbx-agents.scm" "gbx-agents.scm")
-                       (string-append share "/gbx-agents.scm"))
-            (substitute* (string-append share "/lib/config.js")
-              (("@VERSION@") #$(package-version this-package))
-              (("@GIT@") #$(file-append git-minimal "/bin/git"))
-              (("@NSENTER@") #$(file-append util-linux "/bin/nsenter"))
-              (("@SCRIPT@") #$(file-append util-linux "/bin/script"))
-              (("@STTY@") #$(file-append coreutils "/bin/stty"))
-              (("@FLOCK@") #$(file-append util-linux "/bin/flock"))
-              (("@WINDOW@") (string-append libexec "/gbx-window"))
-              (("@AGENTS@") (string-append share "/gbx-agents.scm")))
-            (mkdir-p (dirname bin))
-            (call-with-output-file bin
-              (lambda (port)
-                (format port "#!~a~%'use strict';~%require('~a/lib/cli').main(process.argv.slice(2));~%"
-                        node share)))
-            (chmod bin #o555)
-            (install-file "gbx-window" libexec)
-            (mkdir-p applications)
-            (call-with-output-file (string-append applications "/io.github.StefGijsberts.gbx.desktop")
-              (lambda (port)
-                (format port "[Desktop Entry]~%Type=Application~%Name=gbx~%Exec=~a app~%Icon=utilities-terminal~%Terminal=false~%Categories=Development;~%" bin)))
-            (mkdir-p completions)
-            (copy-file (string-append source "/completions/gbx.bash")
-                       (string-append completions "/gbx"))))))))
-    (native-inputs (list esbuild pkg-config))
-    (inputs (list coreutils git-minimal gtk+ node-lts util-linux webkitgtk-for-gtk3))
+              (let ((bin (string-append #$output "/bin"))
+                    (libexec (string-append #$output "/libexec/gbx"))
+                    (share (string-append #$output "/share/gbx"))
+                    (applications (string-append #$output "/share/applications"))
+                    (completions (string-append #$output "/share/bash-completion/completions")))
+                (install-file "target/release/gbx" bin)
+                (install-file "target/release/gbx-window" libexec)
+                (install-file (string-append "target/" #$(cargo-triplet)
+                                             "/release/gbx-sandbox")
+                              libexec)
+                (copy-recursively "ui" (string-append share "/ui"))
+                ;; Taken from disk, next to this file, not from the git source.
+                (copy-file #$(local-file "gbx-agents.scm" "gbx-agents.scm")
+                           (string-append share "/gbx-agents.scm"))
+                (mkdir-p applications)
+                (call-with-output-file
+                    (string-append applications "/io.github.StefGijsberts.gbx.desktop")
+                  (lambda (port)
+                    (format port "[Desktop Entry]~%Type=Application~%Name=gbx~%Exec=~a/gbx app~%Icon=utilities-terminal~%Terminal=false~%Categories=Development;~%" bin)))
+                (mkdir-p completions)
+                (copy-file "completions/gbx.bash"
+                           (string-append completions "/gbx"))))))))
+    (native-inputs (list esbuild git-minimal pkg-config))
+    (inputs (cons* `(,glibc "static") git-minimal glib gtk+ libsoup util-linux
+                   webkitgtk-for-gtk3
+                   (cargo-inputs 'gbx #:module '(gbx-crates))))
     (home-page "https://github.com/Stef-Gijsberts/gbx")
     (synopsis "Sandboxes for coding agents using Guix containers")
     (description
@@ -107,8 +114,8 @@
 your git repository.  What an agent commits comes back as branches for you to
 review and merge.  Sandboxes reach the network only through a proxy on the
 host, which applies a per-host policy and adds credentials to requests, so
-that the agent never sees them.  @command{gbx} opens a GTK desktop window,
-and @command{gbx ui} opens the same controls in the default browser.")
+that the agent never sees them.  @command{gbx} opens a desktop window, and
+@command{gbx ui} opens the same controls in the default browser.")
     (license license:expat)))
 
 gbx

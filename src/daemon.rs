@@ -985,13 +985,13 @@ impl Daemon {
         res
     }
 
-    fn saved_projects(&self, file: &str) -> Vec<String> {
+    pub fn saved_projects(&self, file: &str) -> Vec<String> {
         fs::read_to_string(self.state.join(file)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .and_then(|v| v.as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()))
             .unwrap_or_default()
     }
 
-    fn save_projects(&self, list: &[String], file: &str) -> Result<()> {
+    pub fn save_projects(&self, list: &[String], file: &str) -> Result<()> {
         crate::util::mkdir_p(&self.state, 0o700)?;
         let mut seen = BTreeSet::new();
         let unique: Vec<&String> = list.iter().filter(|p| seen.insert(p.as_str())).collect();
@@ -1116,7 +1116,7 @@ fn io_code(e: &std::io::Error) -> String {
 }
 
 /// Git repositories under ROOT: (path, name).
-fn find_repositories(root: &str, excluded: &[String]) -> Result<Vec<(String, String)>> {
+pub fn find_repositories(root: &str, excluded: &[String]) -> Result<Vec<(String, String)>> {
     let skipped: BTreeSet<String> = excluded.iter().map(|d| resolve_path(d)).collect();
     let state = resolve_path(&excluded[0]);
     let mut found = Vec::new();
