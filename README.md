@@ -1,7 +1,5 @@
 # gbx
 
-![gbx screenshot](screenshot.png)
-
 gbx runs coding agents in disposable Guix containers and brings their work back as Git branches.
 
 Install with `guix package -f guix.scm`. From a checkout, use `cargo run -p gbx --bin gbx -- ui`
