@@ -63,15 +63,17 @@
                 (setenv "GBX_SANDBOX_HELPER" (string-append libexec "/gbx-sandbox"))
                 (setenv "GBX_WINDOW" (string-append libexec "/gbx-window")))))
           ;; The helper runs inside sandboxes, without the store items of
-          ;; the host.  Pass the static flags only when compiling the binary,
-          ;; so Cargo can still probe the target's supported crate types.
+          ;; the host.  Adding the static glibc output to the package inputs
+          ;; would put its archives on LIBRARY_PATH for every Cargo build
+          ;; script.  Give only the helper's final link access to them.
           (add-after 'build 'build-helper
             (lambda _
               (invoke "cargo" "rustc" "--offline" "--release"
                       "--package" "gbx" "--bin" "gbx-sandbox"
                       "--target" #$(cargo-triplet)
                       "--" "-C" "target-feature=+crt-static"
-                      "-C" "relocation-model=static")))
+                      "-C" "relocation-model=static"
+                      "-L" (string-append "native=" #$glibc:static "/lib"))))
           ;; The tests run what was just built, not the installed files.
           (add-before 'check 'use-the-checkout
             (lambda _
@@ -102,8 +104,7 @@
                 (copy-file "completions/gbx.bash"
                            (string-append completions "/gbx"))))))))
     (native-inputs (list esbuild git-minimal pkg-config))
-    (inputs (cons* `(,glibc "static") git-minimal glib gtk+ libsoup util-linux
-                   webkitgtk-for-gtk3
+    (inputs (cons* git-minimal glib gtk+ libsoup util-linux webkitgtk-for-gtk3
                    (cargo-inputs 'gbx #:module '(gbx-crates))))
     (home-page "https://github.com/Stef-Gijsberts/gbx")
     (synopsis "Sandboxes for coding agents using Guix containers")
