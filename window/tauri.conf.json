@@ -1,0 +1,11 @@
+{
+  "productName": "gbx",
+  "identifier": "io.github.StefGijsberts.gbx",
+  "app": {
+    "windows": [],
+    "enableGTKAppId": true,
+    "security": {
+      "csp": null
+    }
+  }
+}

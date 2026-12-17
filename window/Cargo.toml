@@ -1,0 +1,23 @@
+[package]
+name = "gbx-window"
+description = "The desktop window of gbx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Tauri with only its WebKitGTK runtime: the window shows the UI that the gbx
+# daemon serves over HTTP, so there are no bundled assets, tray, updater or
+# plugins. gtk, gio, glib and webkit2gtk are the versions Tauri itself uses, so
+# that there is one GTK stack; libc and url are already in Tauri's tree.
+[dependencies]
+gio = "0.22"
+glib = "0.22"
+gtk = "0.19"
+libc = "0.2"
+tauri = { version = "2", default-features = false, features = ["custom-protocol", "wry"] }
+url = "2"
+webkit2gtk = "3.1"
+
+[build-dependencies]
+tauri-build = { version = "2", default-features = false }
