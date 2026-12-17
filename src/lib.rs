@@ -5,6 +5,7 @@
 pub mod artifact;
 pub mod audit;
 pub mod backlog;
+pub mod certs;
 pub mod codex;
 pub mod commands;
 pub mod config;
@@ -17,6 +18,7 @@ pub mod issues;
 pub mod policy;
 pub mod proxy;
 pub mod pty;
+pub mod remote;
 pub mod sandbox;
 pub mod services;
 pub mod store;
