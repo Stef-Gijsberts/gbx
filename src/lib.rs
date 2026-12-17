@@ -6,6 +6,7 @@ pub mod artifact;
 pub mod audit;
 pub mod backlog;
 pub mod certs;
+pub mod client;
 pub mod codex;
 pub mod commands;
 pub mod config;
