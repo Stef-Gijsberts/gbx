@@ -76,7 +76,7 @@ aside h2 { margin: 0 .75rem; color: var(--muted); font-size: .8rem; letter-spaci
 aside ul { list-style: none; padding: 0; margin: 1rem 0; }
 aside li { margin-bottom: .25rem; border-radius: .5rem; overflow-wrap: anywhere; }
 aside li:hover { background: var(--bg); }
-aside li:has([aria-current]) { background: var(--selected); box-shadow: inset 3px 0 var(--accent); }
+aside li:has([aria-current]) { background: var(--selected); }
 aside li a { display: block; padding: .7rem .75rem; color: var(--text); }
 aside li a:hover { text-decoration: none; color: var(--accent); }
 aside li strong { font-weight: 600; }
