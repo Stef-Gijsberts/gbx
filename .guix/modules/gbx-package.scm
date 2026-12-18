@@ -76,6 +76,7 @@
                                              "/release/gbx-sandbox")
                               libexec)
                 ;; Taken from disk, next to this file, not from the git source.
+                (mkdir-p share)
                 (copy-file #$(local-file "gbx-agents.scm" "gbx-agents.scm")
                            (string-append share "/gbx-agents.scm"))
                 (mkdir-p applications)
