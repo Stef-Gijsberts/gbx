@@ -35,7 +35,7 @@ fn exe_dir() -> Option<PathBuf> {
 
 /// The Guix module with the agents' packages.
 pub fn agents_module() -> PathBuf {
-    PathBuf::from(option_env!("GBX_AGENTS_MODULE").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/.guix/modules/gbx-agents.scm")))
+    PathBuf::from(option_env!("GBX_AGENTS_MODULE").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/../.guix/modules/gbx-agents.scm")))
 }
 
 /// The helper that runs inside sandboxes (relay, sign-in, instructions).  It

@@ -6,7 +6,7 @@
 //! desktop's dark or light preference, and stays a single window per user.
 
 mod instance;
-#[path = "../../src/daemon/sidebar.rs"]
+#[path = "../../shared/sidebar.rs"]
 mod sidebar;
 
 use std::cell::RefCell;

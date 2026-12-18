@@ -1,6 +1,5 @@
 [workspace]
-members = [".", "window"]
-default-members = [".", "window"]
+members = ["core", "sandbox", "window"]
 resolver = "2"
 
 [workspace.package]
@@ -8,50 +7,6 @@ version = "0.3.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.85"
-
-[package]
-name = "gbx"
-description = "Coding agents in Guix containers, each on its own clone of your repository"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-rust-version.workspace = true
-default-run = "gbx"
-
-[lib]
-path = "src/lib.rs"
-
-[[bin]]
-name = "gbx"
-path = "src/main.rs"
-
-# Runs inside sandboxes: build it statically (see README).
-[[bin]]
-name = "gbx-sandbox"
-path = "src/bin/gbx-sandbox.rs"
-
-[dependencies]
-base64 = "0.22"
-bytes = "1"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
-getrandom = "0.3"
-http-body-util = "0.1"
-hyper = { version = "1", features = ["client", "http1", "server"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
-libc = "0.2"
-percent-encoding = "2"
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
-regex = "1"
-ring = "0.17"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
-sha2 = "0.10"
-time = { version = "0.3", default-features = false }
-tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
-url = "2"
-webpki-roots = "1"
 
 [profile.release]
 lto = "thin"

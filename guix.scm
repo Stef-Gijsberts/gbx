@@ -1,7 +1,6 @@
-;; guix shell -D -f guix.scm   (a development environment: Rust, GTK,
-;;                               WebKitGTK, esbuild, git; what gbx sandboxes
-;;                               load for this project)
-;; guix build -f guix.scm       (the package)
-(add-to-load-path (string-append (dirname (current-filename)) "/.guix/modules"))
+;; guix build -f guix.scm          (the complete package)
+;; guix shell -m manifest.scm     (the workspace development environment)
+(add-to-load-path
+ (string-append (dirname (canonicalize-path (current-filename))) "/.guix/modules"))
 (use-modules (gbx-package))
 gbx

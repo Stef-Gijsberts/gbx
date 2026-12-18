@@ -2,9 +2,23 @@
 
 gbx runs coding agents in disposable Guix containers and brings their work back as Git branches.
 
-Install with `guix package -f guix.scm`. From a checkout, use `cargo run -p gbx --bin gbx -- ui`
-for the browser UI, or build the workspace for the desktop window. Container launches require
-a static `gbx-sandbox` helper, which the Guix package builds and installs.
+Install with `guix package -f guix.scm`. The `gbx` package bundles
+`gbx-core` (the CLI, daemon, and browser UI), `gbx-window` (the desktop
+window), and the static `gbx-sandbox` helper. Use `gbx-core` on its own
+if you launch the interface with `gbx ui`.
+
+From a checkout, `guix shell -m manifest.scm` loads the development
+environment. Use `cargo run -p gbx --bin gbx -- ui` for the browser UI
+or build the workspace for the desktop window. Set `GBX_SANDBOX_HELPER`
+to the static Guix-built helper for container launches from a checkout.
+
+```sh
+export GBX_SANDBOX_HELPER="$(guix build -L "$PWD/.guix/modules" -e '(@ (gbx-package) gbx-sandbox)')/bin/gbx-sandbox"
+```
+
+The integration tests can use a locally built helper. Run
+`cargo build -p gbx-sandbox` before `cargo test --workspace`, or set
+`GBX_SANDBOX_HELPER` to the helper you want to test.
 
 On a project card, **Launch Codex** starts a sandbox with an automatic name and base
 branch and networking enabled. Select the project name to customize the launch.

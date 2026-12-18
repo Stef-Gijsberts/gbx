@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded by [0003. Package gbx components separately](0003-package-gbx-components-separately.md).
 
 ## Context and Problem Statement
 

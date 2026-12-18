@@ -20,6 +20,13 @@ pub const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_COMMITTER_EMAIL", "t@example.org"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_CONFIG_GLOBAL", "/dev/null"),
 ];
 
+pub fn sandbox_helper() -> PathBuf {
+    std::env::var_os("GBX_SANDBOX_HELPER")
+        .or_else(|| option_env!("GBX_SANDBOX_HELPER").map(Into::into))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_BIN_EXE_gbx")).with_file_name("gbx-sandbox"))
+}
+
 /// Git identity for the git that gbx runs, and the helper it copies.
 pub fn init() {
     static ONCE: Once = Once::new();
@@ -27,7 +34,7 @@ pub fn init() {
         for (k, v) in GIT_ENV {
             std::env::set_var(k, v);
         }
-        std::env::set_var("GBX_SANDBOX_HELPER", env!("CARGO_BIN_EXE_gbx-sandbox"));
+        std::env::set_var("GBX_SANDBOX_HELPER", sandbox_helper());
     });
 }
 
@@ -121,8 +128,14 @@ impl LocalLauncher {
 
 impl Launcher for LocalLauncher {
     fn start(&self, meta: &Meta, paths: &Paths, log: File) -> Result<Started, String> {
-        let mut cmd = Command::new(if self.fail.load(std::sync::atomic::Ordering::SeqCst) { "false" } else {
-            env!("CARGO_BIN_EXE_gbx-sandbox")
+        let mut cmd = Command::new(if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            PathBuf::from("false")
+        } else {
+            let helper = sandbox_helper();
+            if !helper.is_file() {
+                return Err(format!("Missing {}. Build it with cargo build -p gbx-sandbox.", helper.display()));
+            }
+            helper
         });
         cmd.args(["relay", "--ready"]).env("GBX_PROXY_SOCKET", &paths.socket)
             .env("GBX_RELAY_PORT", self.port(&meta.name).to_string())

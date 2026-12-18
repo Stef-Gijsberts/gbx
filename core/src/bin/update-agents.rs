@@ -249,7 +249,7 @@ fn run() -> Result<()> {
     let text = placeholders.replace_all(template, |capture: &regex::Captures<'_>| {
         values[&capture[1]].clone()
     });
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join(".guix/modules/gbx-agents.scm");
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.guix/modules/gbx-agents.scm");
     gbx::util::write_atomic(&out, text.as_bytes(), 0o644)?;
     eprintln!("wrote {}", out.display());
     Ok(())

@@ -26,7 +26,10 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use gbx::util::{base64url, now_ms, parse_iso, random_bytes, random_hex};
+#[path = "../../shared/util.rs"]
+mod util;
+
+use util::{base64url, now_ms, parse_iso, random_bytes, random_hex};
 
 fn socket_path() -> String {
     std::env::var("GBX_PROXY_SOCKET").unwrap_or_else(|_| "/run/gbx/proxy.sock".into())

@@ -13,4 +13,5 @@ here when it changes.
 | ADR | Status |
 | --- | --- |
 | [0001. Record architectural decisions](0001-record-architectural-decisions.md) | Accepted |
-| [0002. Reuse build work in the Guix package](0002-reuse-build-work-in-the-guix-package.md) | Accepted |
+| [0002. Reuse build work in the Guix package](0002-reuse-build-work-in-the-guix-package.md) | Superseded by [0003](0003-package-gbx-components-separately.md) |
+| [0003. Package gbx components separately](0003-package-gbx-components-separately.md) | Accepted |

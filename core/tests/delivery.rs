@@ -109,7 +109,7 @@ If the commit or push fails and you cannot fix it, report the failure.
 ";
     fs::write(&file, format!("{previous}\nUser instructions.\n")).unwrap();
     let install = || {
-        let status = std::process::Command::new(env!("CARGO_BIN_EXE_gbx-sandbox")).args(["instructions", "codex"])
+        let status = std::process::Command::new(sandbox_helper()).args(["instructions", "codex"])
             .env("CODEX_HOME", &dir).status().unwrap();
         assert!(status.success());
     };
