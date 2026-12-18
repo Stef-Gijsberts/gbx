@@ -295,3 +295,8 @@ aside .item-menu { padding: 0; border: 0; flex-basis: 100%; }
 .item-menu a { padding: .45rem .65rem; font-size: .92rem; }
 .item-menu a:hover { background: var(--bg); }
 a[href*="view=remove-"] { color: var(--danger); }
+
+/* Keep the action button out of sight until the row is in use. */
+@media (hover: hover) {
+  aside li:not(:hover, :focus-within) .item-menu:not([open]) summary { opacity: 0; }
+}

@@ -762,7 +762,7 @@ impl Daemon {
                     "<label>Agent {agent}</label><label>Review {delivery}</label>\
                      <label>Agents at a time <input name=\"parallel\" type=\"number\" min=\"1\" max=\"8\" required value=\"{}\"></label>\
                      <label><input type=\"checkbox\" name=\"paused\" value=\"yes\"{paused}> Pause queue</label>", item["parallel"]), "Save issue defaults"),
-                link(&page_url([("project", project), ("view", "remove-project")]), "Remove project…"));
+                link(&page_url([("project", project), ("view", "remove-project")]), "Remove project"));
             return Ok(out);
         }
         if item["missing"] == true {
@@ -1021,7 +1021,7 @@ impl Daemon {
                     rename(),
                     publish(),
                     power(),
-                    link(&url("remove-sandbox"), "Delete sandbox…")
+                    link(&url("remove-sandbox"), "Delete sandbox")
                 );
             }
         }

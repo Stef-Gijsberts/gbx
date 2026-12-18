@@ -15,7 +15,7 @@ Open a session from the sandbox page or run `gbx terminal SESSION` in your own t
 The **Open terminal** button starts a separate Alacritty window. Press Ctrl+] to detach without
 stopping the session. Use **Refresh** to update the browser or desktop page.
 
-Choose **⋯** beside a project or sandbox for its actions. In the desktop window
+Hover over a project or sandbox and choose **⋯** for its actions. In the desktop window
 you can also right-click its name to copy the project path or sandbox name,
 or open the repository folder. **Pause queue** keeps new issues from starting
 while running agents finish. Before confirming removal, check the links to

@@ -7,7 +7,7 @@ pub const PROJECT: &[(&str, &str)] = &[
     ("issue", "Add issue"),
     ("queue", "Pause or resume queue"),
     ("project-settings", "Project settings"),
-    ("remove-project", "Remove project…"),
+    ("remove-project", "Remove project"),
 ];
 
 pub const SANDBOX: &[(&str, &str)] = &[
@@ -16,5 +16,5 @@ pub const SANDBOX: &[(&str, &str)] = &[
     ("rename", "Rename"),
     ("power", "Start or stop sandbox"),
     ("push", "Publish branches"),
-    ("remove-sandbox", "Delete sandbox…"),
+    ("remove-sandbox", "Delete sandbox"),
 ];
