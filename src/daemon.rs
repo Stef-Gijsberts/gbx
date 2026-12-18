@@ -46,6 +46,7 @@ const MAX_BODY: usize = 1024 * 1024;
 
 pub type Body = BoxBody<Bytes, Infallible>;
 
+mod sidebar;
 mod web;
 
 pub const SECURITY_HEADERS: &[(&str, &str)] = &[

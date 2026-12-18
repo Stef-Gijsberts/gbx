@@ -268,3 +268,28 @@ form:has(> input[name=action]:is([value^="delete-"], [value^="remove-"], [value=
   .added { background: #173c30; color: #acf1cd; }
   .removed { background: #45232b; color: #ffc4ce; }
 }
+
+aside li:has(> .item-menu) { position: relative; padding-right: 2.25rem; }
+aside .item-menu { padding: 0; border: 0; flex-basis: 100%; }
+.item-menu summary {
+  position: absolute;
+  top: .35rem;
+  right: .15rem;
+  width: 2rem;
+  line-height: 2rem;
+  text-align: center;
+  font-size: 1.3rem;
+  list-style: none;
+  border-radius: .4rem;
+}
+.item-menu summary::-webkit-details-marker { display: none; }
+.item-menu summary:hover, .item-menu[open] summary { background: var(--tint); }
+.item-menu div {
+  margin: 0 -2rem .4rem .3rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+}
+.item-menu a { padding: .45rem .65rem; font-size: .92rem; }
+.item-menu a:hover { background: var(--bg); }
+a[href*="view=remove-"] { color: var(--danger); }

@@ -6,6 +6,8 @@
 //! desktop's dark or light preference, and stays a single window per user.
 
 mod instance;
+#[path = "../../src/daemon/sidebar.rs"]
+mod sidebar;
 
 use std::cell::RefCell;
 use std::process::ExitCode;
@@ -195,38 +197,114 @@ fn decide_policy(_view: &WebView, decision: &PolicyDecision, kind: PolicyDecisio
     true
 }
 
-fn paste_shortcut(view: &WebView, event: &gdk::EventKey) -> glib::Propagation {
-    let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
-    if modifiers != gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK
-        || event.keyval().to_lower() != gdk::keys::constants::v
-    {
-        return glib::Propagation::Proceed;
-    }
-    view.execute_editing_command(PASTE_AS_PLAIN_TEXT);
-    glib::Propagation::Stop
+struct Target {
+    url: Url,
+    project: String,
+    sandbox: Option<String>,
 }
 
-// Only plain project and sandbox links get a shortcut. Opening it is a
-// navigation, so deletion still requires submitting the daemon's form.
-fn removal_link(uri: &str, port: u16) -> Option<(&'static str, Url)> {
-    let mut url = Url::parse(uri).ok()?;
-    if loopback_port(uri) != Some(port) || url.path() != "/" || url.fragment().is_some() {
-        return None;
-    }
-    let mut pairs = url.query_pairs();
-    let (key, project) = pairs.next()?;
-    if key != "project" || project.is_empty() {
-        return None;
-    }
-    let (label, view) = match pairs.next() {
-        None => ("Remove project…", "remove-project"),
-        Some((key, name)) if key == "sandbox" && !name.is_empty() && pairs.next().is_none() => {
-            ("Delete sandbox…", "remove-sandbox")
+impl Target {
+    // Context menus apply only to plain item links. Keyboard shortcuts
+    // also work from subviews of the current item.
+    fn parse(uri: &str, port: u16, plain: bool) -> Option<Self> {
+        let mut url = Url::parse(uri).ok()?;
+        if loopback_port(uri) != Some(port) || url.path() != "/" || (plain && url.fragment().is_some()) {
+            return None;
         }
-        _ => return None,
+        let mut project = None;
+        let mut sandbox = None;
+        for (key, value) in url.query_pairs() {
+            match key.as_ref() {
+                "project" if project.is_none() && !value.is_empty() => project = Some(value.into_owned()),
+                "sandbox" if sandbox.is_none() && !value.is_empty() => sandbox = Some(value.into_owned()),
+                "view" | "branch" if !plain => {}
+                _ => return None,
+            }
+        }
+        url.set_query(None);
+        url.set_fragment(None);
+        Some(Self { url, project: project?, sandbox })
+    }
+
+    fn destination(&self, view: &str) -> Url {
+        let mut url = self.url.clone();
+        url.query_pairs_mut().append_pair("project", &self.project);
+        if !matches!(view, "issue" | "launch") {
+            if let Some(name) = &self.sandbox {
+                url.query_pairs_mut().append_pair("sandbox", name);
+            }
+        }
+        if !view.is_empty() {
+            url.query_pairs_mut().append_pair("view", view);
+        }
+        url
+    }
+}
+
+fn shortcut(view: &WebView, event: &gdk::EventKey) -> glib::Propagation {
+    use gdk::keys::constants as keys;
+    use glib::Propagation::{Proceed, Stop};
+    let modifiers = event.state() & gtk::accelerator_get_default_mod_mask();
+    if modifiers != gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK {
+        return Proceed;
+    }
+    let key = event.keyval().to_lower();
+    if key == keys::v {
+        view.execute_editing_command(PASTE_AS_PLAIN_TEXT);
+        return Stop;
+    }
+    let port = PORT.load(Ordering::Relaxed);
+    let Some(target) = view.uri().and_then(|uri| Target::parse(&uri, port, false)) else {
+        return Proceed;
     };
-    url.query_pairs_mut().append_pair("view", view);
-    Some((label, url))
+    let page = match key {
+        keys::n => "launch",
+        keys::i => "issue",
+        keys::r if target.sandbox.is_some() => "review",
+        keys::t if target.sandbox.is_some() => "",
+        _ => return Proceed,
+    };
+    view.load_uri(target.destination(page).as_str());
+    Stop
+}
+
+fn item_actions(view: &WebView, menu: &webkit2gtk::ContextMenu, target: Target, port: u16) {
+    let entries = if target.sandbox.is_some() { sidebar::SANDBOX } else { sidebar::PROJECT };
+    menu.prepend(&ContextMenuItem::new_separator());
+    let mut actions = entries.to_vec();
+    if target.sandbox.is_some() {
+        actions.push(("copy", "Copy sandbox name"));
+    } else {
+        actions.push(("folder", "Open repository folder"));
+        actions.push(("copy", "Copy project path"));
+    }
+    let target = std::rc::Rc::new(target);
+    for (page, label) in actions.into_iter().rev() {
+        let action = gio::SimpleAction::new(if page.is_empty() { "terminal" } else { page }, None);
+        let weak = view.downgrade();
+        let target = target.clone();
+        action.connect_activate(move |_, _| {
+            let Some(view) = weak.upgrade().filter(|_| PORT.load(Ordering::Relaxed) == port) else {
+                return;
+            };
+            match page {
+                "copy" => gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD)
+                    .set_text(target.sandbox.as_deref().unwrap_or(&target.project)),
+                "folder" => {
+                    // A link may originate in a preview. Never dispatch a
+                    // supplied URL or launch a file with its associated app.
+                    let path = std::path::Path::new(&target.project);
+                    if path.is_absolute() && path.is_dir() {
+                        if let Some(app) = gio::AppInfo::default_for_type("inode/directory", false) {
+                            let _ = app.launch(&[gio::File::for_path(path)], None::<&gio::AppLaunchContext>);
+                        }
+                    }
+                }
+                _ => view.load_uri(target.destination(page).as_str()),
+            }
+        });
+        menu.prepend(&ContextMenuItem::from_gaction(&action, label, None));
+    }
 }
 
 fn install_handlers(view: &WebView) {
@@ -250,18 +328,11 @@ fn install_handlers(view: &WebView) {
         );
     }
     view.connect_decide_policy(decide_policy);
-    view.connect_key_press_event(paste_shortcut);
+    view.connect_key_press_event(shortcut);
     view.connect_context_menu(|view, menu, _, hit| {
         let port = PORT.load(Ordering::Relaxed);
-        if let Some((label, url)) = hit.link_uri().and_then(|uri| removal_link(&uri, port)) {
-            let action = gio::SimpleAction::new("remove", None);
-            let weak = view.downgrade();
-            action.connect_activate(move |_, _| {
-                if let Some(view) = weak.upgrade().filter(|_| PORT.load(Ordering::Relaxed) == port) {
-                    view.load_uri(url.as_str());
-                }
-            });
-            menu.prepend(&ContextMenuItem::from_gaction(&action, label, None));
+        if let Some(target) = hit.link_uri().and_then(|uri| Target::parse(&uri, port, true)) {
+            item_actions(view, menu, target, port);
         }
         false
     });
@@ -370,16 +441,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn removal_targets_only_item_links_on_the_active_daemon() {
+    fn menus_target_only_item_links_on_the_active_daemon() {
         let project = "http://127.0.0.1:4173/?project=%2Fa%26b";
         let sandbox = format!("{project}&sandbox=box");
         for (uri, kind) in [(project, "project"), (sandbox.as_str(), "sandbox")] {
-            let (_, target) = removal_link(uri, 4173).unwrap();
-            assert_eq!(target.as_str(), format!("{uri}&view=remove-{kind}"));
+            let target = Target::parse(uri, 4173, true).unwrap();
+            let url = target.destination(&format!("remove-{kind}"));
+            assert_eq!(url.as_str(), format!("{uri}&view=remove-{kind}"));
         }
-        assert!(removal_link(project, 4174).is_none());
-        assert!(removal_link(&format!("{sandbox}&view=review"), 4173).is_none());
-        assert!(removal_link("http://localhost:4173/?project=x", 4173).is_none());
+        assert!(Target::parse(project, 4174, true).is_none());
+        assert!(Target::parse("http://localhost:4173/?project=x", 4173, true).is_none());
+        let review = format!("{sandbox}&view=review&branch=main");
+        assert!(Target::parse(&review, 4173, true).is_none());
+        let target = Target::parse(&review, 4173, false).unwrap();
+        assert_eq!(target.destination("issue").as_str(), format!("{project}&view=issue"));
+        assert_eq!(target.destination("").as_str(), sandbox);
     }
 
     #[test]

@@ -10,6 +10,16 @@ Open a session from the sandbox page or run `gbx terminal SESSION` in your own t
 The **Open terminal** button starts a separate Alacritty window. Press Ctrl+] to detach without
 stopping the session. Use **Refresh** to update the browser or desktop page.
 
+Choose **⋯** beside a project or sandbox for its actions. In the desktop window
+you can also right-click its name to copy the project path or sandbox name,
+or open the repository folder. **Pause queue** keeps new issues from starting
+while running agents finish. Before confirming removal, check the links to
+any unmerged branches and publish work you want to keep.
+
+In the desktop window, use **Ctrl+Shift+N** to create a sandbox or **Ctrl+Shift+I**
+to add an issue in the current project. With a sandbox selected, **Ctrl+Shift+T**
+shows its terminal sessions and **Ctrl+Shift+R** opens review.
+
 The **Projects** and **Sandboxes** menus show how many published branches have new
 commits ahead of their base. To merge a pushed branch, open its project and click
 the **to merge** badge or **Review** beside the sandbox.

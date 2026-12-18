@@ -99,6 +99,35 @@ fn merge_badge(count: usize) -> String {
     format!("<span class=\"pending\" title=\"{count} unmerged {noun}\">{count} to merge</span>")
 }
 
+fn item_menu(item: &Value, sandbox: bool) -> String {
+    let (project, name, label, entries) = if sandbox {
+        (text(item, "project"), text(item, "name"), text(item, "label"), sidebar::SANDBOX)
+    } else {
+        (text(item, "path"), "", text(item, "name"), sidebar::PROJECT)
+    };
+    let mut out = format!(
+        r#"<details class="item-menu"><summary aria-label="Actions for {}" title="Actions">⋯</summary><div>"#,
+        html(label)
+    );
+    for &(view, title) in entries {
+        let url = if view == "review" {
+            review_url(item)
+        } else {
+            page_url([("project", project), ("sandbox", name), ("view", view)])
+        };
+        let title = match view {
+            "queue" if item["paused"] == true => "Resume queue",
+            "queue" => "Pause queue",
+            "power" if item["status"] == "running" => "Stop sandbox",
+            "power" => "Start sandbox",
+            _ => title,
+        };
+        out.push_str(&link(&url, title));
+    }
+    out.push_str("</div></details>");
+    out
+}
+
 fn navigation(projects: &[Value], items: &[Value], project: &str, sandbox: &str) -> String {
     let mut nav = String::from("<aside><nav aria-label=\"Projects\"><h2>Projects</h2><ul>");
     for item in projects {
@@ -110,11 +139,12 @@ fn navigation(projects: &[Value], items: &[Value], project: &str, sandbox: &str)
         let current = if path == project { " aria-current=\"true\"" } else { "" };
         let _ = write!(
             nav,
-            "<li><a href=\"{}\" title=\"{}\"{current}><strong>{}</strong>{}</a></li>",
+            "<li><a href=\"{}\" title=\"{}\"{current}><strong>{}</strong>{}</a>{}</li>",
             html(&page_url([("project", path)])),
             html(path),
             html(text(item, "name")),
-            merge_badge(count)
+            merge_badge(count),
+            item_menu(item, false)
         );
     }
     let _ = write!(
@@ -145,13 +175,14 @@ fn navigation(projects: &[Value], items: &[Value], project: &str, sandbox: &str)
         let _ = write!(
             nav,
             "<li><a href=\"{}\"{current}><strong>{}</strong><small>{} {}</small></a>\
-             <a class=\"review\" href=\"{}\" aria-label=\"{}\">{review}</a></li>",
+             <a class=\"review\" href=\"{}\" aria-label=\"{}\">{review}</a>{}</li>",
             html(&url("")),
             html(text(item, "label")),
             html(text(item, "agent")),
             state_label(item),
             html(&review_url(item)),
-            html(&review_label)
+            html(&review_label),
+            item_menu(item, true)
         );
     }
     if empty {
@@ -165,7 +196,18 @@ fn navigation(projects: &[Value], items: &[Value], project: &str, sandbox: &str)
     nav
 }
 
-fn removal_confirmation(project: &str, sandbox: Option<&Value>) -> String {
+fn removal_confirmation(project: &str, sandbox: Option<&Value>, items: &[Value]) -> String {
+    let affected = items.iter()
+        .filter(|item| text(item, "project") == project)
+        .filter(|item| sandbox.is_none_or(|target| text(item, "name") == text(target, "name")))
+        .filter(|item| list(&item["branches"]).iter().any(|b| b["ahead"].as_u64().unwrap_or(0) > 0))
+        .map(|item| link(&review_url(item), text(item, "label")))
+        .collect::<Vec<_>>();
+    let alert = if affected.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<p role="alert">Review unmerged changes before deleting. Affected sandboxes include {}.</p>"#, affected.join(", "))
+    };
     let mut args = vec![("project", project)];
     let (title, action, warning) = match sandbox {
         Some(item) => {
@@ -185,7 +227,7 @@ fn removal_confirmation(project: &str, sandbox: Option<&Value>) -> String {
         ),
     };
     format!(
-        "<h1>{title}</h1><code>{}</code><p>{warning}</p>{}{}",
+        "<h1>{title}</h1><code>{}</code><p>{warning}</p>{alert}{}{}",
         html(project),
         form(action, &args, "", title),
         link(&page_url(args), "Cancel")
@@ -385,6 +427,12 @@ impl Daemon {
                     json!({"path": project, "deleteSandboxes": true}),
                 )
             }
+            "pause" | "resume" => {
+                let mut settings = project_settings(&self.state, project);
+                settings["path"] = json!(project);
+                settings["paused"] = json!(action == "pause");
+                ("projects/settings".into(), settings)
+            }
             "project-settings" => (
                 "projects/settings".into(),
                 json!({
@@ -410,7 +458,7 @@ impl Daemon {
                 location = page_url([("project", project)]);
                 (sandbox, json!({}))
             }
-            "stop" | "push" => (format!("{sandbox}/{action}"), json!({})),
+            "start" | "stop" | "push" => (format!("{sandbox}/{action}"), json!({})),
             "new-session" => (
                 format!("{sandbox}/sessions"),
                 json!({
@@ -582,11 +630,11 @@ impl Daemon {
         let (title, content): (String, String) = match view {
             "remove-sandbox" if selected.is_some() => (
                 "Delete sandbox".into(),
-                removal_confirmation(project, selected),
+                removal_confirmation(project, selected, &items),
             ),
             "remove-project" if sandbox.is_empty() && projects.iter().any(|p| text(p, "path") == project) => (
                 "Remove project".into(),
-                removal_confirmation(project, None),
+                removal_confirmation(project, None, &items),
             ),
             "settings" => ("Settings".into(), self.settings(field(&q, "session")).await?),
             "repositories" => ("Find repositories".into(), self.repositories(field(&q, "scope")).await?),
@@ -641,6 +689,16 @@ impl Daemon {
             tab(&page_url(settings_args), "Project settings", view == "project-settings"),
             link(&page_url([("project", project), ("view", view)]), "Refresh")
         );
+        if view == "queue" {
+            let (action, label) = if item["paused"] == true {
+                ("resume", "Resume queue")
+            } else {
+                ("pause", "Pause queue")
+            };
+            out.push_str("<p>Pausing prevents new issues from starting. Running agents continue.</p>");
+            out.push_str(&form(action, &project_args, "", label));
+            return Ok(out);
+        }
         let agent = agent_options(text(item, "agent"), true);
         let delivery = delivery_options(text(item, "delivery"));
         if view == "project-settings" {
@@ -668,8 +726,7 @@ impl Daemon {
                     "<label>Agent {agent}</label><label>Review {delivery}</label>\
                      <label>Agents at a time <input name=\"parallel\" type=\"number\" min=\"1\" max=\"8\" required value=\"{}\"></label>\
                      <label><input type=\"checkbox\" name=\"paused\" value=\"yes\"{paused}> Pause queue</label>", item["parallel"]), "Save issue defaults"),
-                confirm("Remove project", &form("remove-project", &settings_args,
-                    "<p>Deletes the project's sandboxes and queued issues.</p>", "Remove project and sandboxes")));
+                link(&page_url([("project", project), ("view", "remove-project")]), "Remove project…"));
             return Ok(out);
         }
         if item["missing"] == true {
@@ -689,12 +746,13 @@ impl Daemon {
                 "",
             );
             let _ = write!(out, "<section class=\"panel\"><h2>Launch agent</h2>{}</section>\
-                <details class=\"panel composer\"><summary>New issue</summary>{}</details>",
+                <details class=\"panel composer\"{}><summary>New issue</summary>{}</details>",
                 form("launch", &project_args, &format!("<label>Agent {}</label><label>Base branch {base}</label>\
-                    <label>Sandbox name <input name=\"name\" placeholder=\"Automatic\"></label>\
-                    <label><input type=\"checkbox\" name=\"offline\" value=\"yes\"> Offline</label>", agent_options("codex", false)), "Launch"),
-                form("add-issue", &project_args, &format!("<label>Description <textarea name=\"text\" maxlength=\"20000\" required></textarea></label>\
-                    <label>Agent {agent}</label><label>Review {delivery}</label>"), "Queue issue"));
+                    <label>Sandbox name <input{} name=\"name\" placeholder=\"Automatic\"></label>\
+                    <label><input type=\"checkbox\" name=\"offline\" value=\"yes\"> Offline</label>", agent_options("codex", false), if view == "launch" { " autofocus" } else { "" }), "Launch"),
+                if view == "issue" { " open" } else { "" },
+                form("add-issue", &project_args, &format!("<label>Description <textarea{} name=\"text\" maxlength=\"20000\" required></textarea></label>\
+                    <label>Agent {agent}</label><label>Review {delivery}</label>", if view == "issue" { " autofocus" } else { "" }), "Queue issue"));
         }
         let mut backlog = self.backlog.list();
         backlog.retain(|issue| text(issue, "project") == project);
@@ -742,7 +800,22 @@ impl Daemon {
                 out.push_str("<p>Try the standard packages in Project settings before launching a replacement sandbox.</p>");
             }
         }
+        let action_args = [("project", project), ("sandbox", name)];
+        let rename = || form(
+            "rename", &action_args,
+            &format!(r#"<label>Name <input name="label" value="{}" required></label>"#, html(text(item, "label"))),
+            "Rename",
+        );
+        let power = || if item["status"] == "running" {
+            form("stop", &action_args, "", "Stop sandbox")
+        } else {
+            form("start", &action_args, "", "Start sandbox")
+        };
+        let publish = || form("push", &action_args, "", "Publish branches");
         match view {
+            "rename" => out.push_str(&rename()),
+            "power" => out.push_str(&power()),
+            "push" => out.push_str(&publish()),
             "network" => {
                 let entries = self.network(Some(name), 200);
                 out.push_str("<h2>Network connections</h2>");
@@ -910,21 +983,10 @@ impl Daemon {
                 let _ = write!(
                     out,
                     "<details class=\"panel controls\"><summary>Sandbox controls</summary>{}<div class=\"actions\">{}{}{}</div></details>",
-                    form(
-                        "rename",
-                        &args,
-                        &format!(
-                            "<label>Name <input name=\"label\" value=\"{}\" required></label>",
-                            html(text(item, "label"))
-                        ),
-                        "Rename"
-                    ),
-                    form("push", &args, "", "Publish branches"),
-                    form("stop", &args, "", "Stop sandbox"),
-                    confirm(
-                        "Delete sandbox",
-                        &form("remove-sandbox", &args, "", "Delete sandbox")
-                    )
+                    rename(),
+                    publish(),
+                    power(),
+                    link(&url("remove-sandbox"), "Delete sandbox…")
                 );
             }
         }
@@ -1108,15 +1170,33 @@ mod navigation_tests {
 
     #[test]
     fn removal_requires_a_post_for_the_displayed_target() {
-        let item = json!({"name": "box", "label": "<test>"});
-        let sandbox = removal_confirmation("/a&b", Some(&item));
+        let item = json!({"project": "/a&b", "name": "box", "label": "<test>",
+            "branches": [{"branch": "feature", "ahead": 2}]});
+        let items = std::slice::from_ref(&item);
+        let sandbox = removal_confirmation("/a&b", Some(&item), items);
         assert!(sandbox.contains("&lt;test&gt;"));
         assert!(sandbox.contains(&form("remove-sandbox", &[("project", "/a&b"), ("sandbox", "box")], "", "Delete sandbox")));
         assert!(!sandbox.contains("remove-project"));
-        let project = removal_confirmation("/a&b", None);
+        let project = removal_confirmation("/a&b", None, items);
         assert!(project.contains("sandboxes and queued issues"));
         assert!(project.contains(&form("remove-project", &[("project", "/a&b")], "", "Remove project and sandboxes")));
         assert!(project.contains("Cancel"));
+        assert!(project.contains("unmerged changes"));
+        assert!(sandbox.contains("view=review&amp;branch=feature"));
+        assert!(!removal_confirmation("/other", None, items).contains("unmerged changes"));
+    }
+
+    #[test]
+    fn sidebar_actions_reflect_queue_and_container_state() {
+        let mut project = json!({"path": "/p", "name": "P", "paused": true});
+        assert!(item_menu(&project, false).contains("Resume queue"));
+        project["paused"] = json!(false);
+        assert!(item_menu(&project, false).contains("Pause queue"));
+
+        let mut item = json!({"project": "/p", "name": "box", "status": "running"});
+        assert!(item_menu(&item, true).contains("Stop sandbox"));
+        item["status"] = json!("stopped");
+        assert!(item_menu(&item, true).contains("Start sandbox"));
     }
 
     #[test]
@@ -1131,6 +1211,10 @@ mod navigation_tests {
         assert_eq!(nav.matches("class=\"pending\"").count(), 2);
         assert!(nav.contains("&lt;one&gt;"));
         assert!(!nav.contains("Other"));
+        assert!(nav.contains("project=b&amp;view=issue"));
+        assert!(nav.contains("sandbox=one&amp;view=rename"));
+        assert!(nav.contains("Actions for &lt;one&gt;"));
+        assert!(!nav.contains("sandbox=two"));
         assert!(nav.contains("project=a&amp;sandbox=one&amp;view=review"));
         let other = navigation(&projects, &items, "b", "");
         assert_eq!(other.matches("class=\"pending\"").count(), 1);
