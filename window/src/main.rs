@@ -17,7 +17,7 @@ use gtk::prelude::*;
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 use webkit2gtk::{
-    NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecision, PolicyDecisionExt,
+    ContextMenuExt, ContextMenuItem, HitTestResultExt, NavigationPolicyDecision, NavigationPolicyDecisionExt, PolicyDecision, PolicyDecisionExt,
     PolicyDecisionType, URIRequestExt, WebView, WebViewExt,
 };
 
@@ -206,6 +206,29 @@ fn paste_shortcut(view: &WebView, event: &gdk::EventKey) -> glib::Propagation {
     glib::Propagation::Stop
 }
 
+// Only plain project and sandbox links get a shortcut. Opening it is a
+// navigation, so deletion still requires submitting the daemon's form.
+fn removal_link(uri: &str, port: u16) -> Option<(&'static str, Url)> {
+    let mut url = Url::parse(uri).ok()?;
+    if loopback_port(uri) != Some(port) || url.path() != "/" || url.fragment().is_some() {
+        return None;
+    }
+    let mut pairs = url.query_pairs();
+    let (key, project) = pairs.next()?;
+    if key != "project" || project.is_empty() {
+        return None;
+    }
+    let (label, view) = match pairs.next() {
+        None => ("Remove project…", "remove-project"),
+        Some((key, name)) if key == "sandbox" && !name.is_empty() && pairs.next().is_none() => {
+            ("Delete sandbox…", "remove-sandbox")
+        }
+        _ => return None,
+    };
+    url.query_pairs_mut().append_pair("view", view);
+    Some((label, url))
+}
+
 fn install_handlers(view: &WebView) {
     // wry connects decide-policy for Tauri's navigation hooks and settles
     // every navigation itself, so a handler connected after it would never
@@ -228,6 +251,20 @@ fn install_handlers(view: &WebView) {
     }
     view.connect_decide_policy(decide_policy);
     view.connect_key_press_event(paste_shortcut);
+    view.connect_context_menu(|view, menu, _, hit| {
+        let port = PORT.load(Ordering::Relaxed);
+        if let Some((label, url)) = hit.link_uri().and_then(|uri| removal_link(&uri, port)) {
+            let action = gio::SimpleAction::new("remove", None);
+            let weak = view.downgrade();
+            action.connect_activate(move |_, _| {
+                if let Some(view) = weak.upgrade().filter(|_| PORT.load(Ordering::Relaxed) == port) {
+                    view.load_uri(url.as_str());
+                }
+            });
+            menu.prepend(&ContextMenuItem::from_gaction(&action, label, None));
+        }
+        false
+    });
 }
 
 fn open(view: &WebView, url: &str, port: u16) {
@@ -331,6 +368,19 @@ fn usage() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removal_targets_only_item_links_on_the_active_daemon() {
+        let project = "http://127.0.0.1:4173/?project=%2Fa%26b";
+        let sandbox = format!("{project}&sandbox=box");
+        for (uri, kind) in [(project, "project"), (sandbox.as_str(), "sandbox")] {
+            let (_, target) = removal_link(uri, 4173).unwrap();
+            assert_eq!(target.as_str(), format!("{uri}&view=remove-{kind}"));
+        }
+        assert!(removal_link(project, 4174).is_none());
+        assert!(removal_link(&format!("{sandbox}&view=review"), 4173).is_none());
+        assert!(removal_link("http://localhost:4173/?project=x", 4173).is_none());
+    }
 
     #[test]
     fn accepts_only_the_daemon_url() {

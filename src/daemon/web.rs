@@ -165,6 +165,33 @@ fn navigation(projects: &[Value], items: &[Value], project: &str, sandbox: &str)
     nav
 }
 
+fn removal_confirmation(project: &str, sandbox: Option<&Value>) -> String {
+    let mut args = vec![("project", project)];
+    let (title, action, warning) = match sandbox {
+        Some(item) => {
+            let name = text(item, "name");
+            args.push(("sandbox", name));
+            (
+                "Delete sandbox",
+                "remove-sandbox",
+                format!("Delete <strong>{}</strong> (<code>{}</code>) and its local changes?",
+                    html(text(item, "label")), html(name)),
+            )
+        }
+        None => (
+            "Remove project and sandboxes",
+            "remove-project",
+            "Removing this project deletes its sandboxes and queued issues.".into(),
+        ),
+    };
+    format!(
+        "<h1>{title}</h1><code>{}</code><p>{warning}</p>{}{}",
+        html(project),
+        form(action, &args, "", title),
+        link(&page_url(args), "Cancel")
+    )
+}
+
 fn project_index(projects: &[Value]) -> String {
     let mut out = String::from("<h1>Projects</h1>");
     if projects.is_empty() {
@@ -553,6 +580,14 @@ impl Daemon {
         let project = selected.map_or(project, |item| text(item, "project"));
         let nav = navigation(&projects, &items, project, sandbox);
         let (title, content): (String, String) = match view {
+            "remove-sandbox" if selected.is_some() => (
+                "Delete sandbox".into(),
+                removal_confirmation(project, selected),
+            ),
+            "remove-project" if sandbox.is_empty() && projects.iter().any(|p| text(p, "path") == project) => (
+                "Remove project".into(),
+                removal_confirmation(project, None),
+            ),
             "settings" => ("Settings".into(), self.settings(field(&q, "session")).await?),
             "repositories" => ("Find repositories".into(), self.repositories(field(&q, "scope")).await?),
             _ if !sandbox.is_empty() => {
@@ -1069,6 +1104,19 @@ mod navigation_tests {
         assert_eq!(review_url(&item), "/?project=p&sandbox=s&view=review&branch=feature%2Fui");
         item["branches"][1]["ahead"] = json!(1);
         assert_eq!(review_url(&item), "/?project=p&sandbox=s&view=review");
+    }
+
+    #[test]
+    fn removal_requires_a_post_for_the_displayed_target() {
+        let item = json!({"name": "box", "label": "<test>"});
+        let sandbox = removal_confirmation("/a&b", Some(&item));
+        assert!(sandbox.contains("&lt;test&gt;"));
+        assert!(sandbox.contains(&form("remove-sandbox", &[("project", "/a&b"), ("sandbox", "box")], "", "Delete sandbox")));
+        assert!(!sandbox.contains("remove-project"));
+        let project = removal_confirmation("/a&b", None);
+        assert!(project.contains("sandboxes and queued issues"));
+        assert!(project.contains(&form("remove-project", &[("project", "/a&b")], "", "Remove project and sandboxes")));
+        assert!(project.contains("Cancel"));
     }
 
     #[test]
