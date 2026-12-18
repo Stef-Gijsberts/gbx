@@ -10,7 +10,9 @@ Open a session from the sandbox page or run `gbx terminal SESSION` in your own t
 The **Open terminal** button starts a separate Alacritty window. Press Ctrl+] to detach without
 stopping the session. Use **Refresh** to update the browser or desktop page.
 
-To merge a pushed branch, open its project and choose **Review** on the sandbox row.
+The **Projects** and **Sandboxes** menus show how many published branches have new
+commits ahead of their base. To merge a pushed branch, open its project and click
+the **to merge** badge or **Review** beside the sandbox.
 Under **Published branches**, select the branch and inspect its diff. Expand **Merge branch**
 below the file list and choose **Merge into project**.
 

@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use futures_util::{stream, StreamExt};
+
 use super::*;
 
 type Fields = HashMap<String, String>;
@@ -51,6 +53,89 @@ fn tab(url: &str, title: &str, current: bool) -> String {
     } else {
         link(url, title)
     }
+}
+
+fn pending_branches(item: &Value) -> usize {
+    list(&item["branches"])
+        .iter()
+        .filter(|b| b["ahead"].as_u64().unwrap_or(0) > 0
+            && !(item.get("issue").is_some() && b["branch"] == "wip"))
+        .count()
+}
+
+fn merge_badge(count: usize) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    let noun = if count == 1 { "branch" } else { "branches" };
+    format!("<span class=\"pending\" title=\"{count} unmerged {noun}\">{count} to merge</span>")
+}
+
+fn navigation(projects: &[Value], items: &[Value], project: &str, sandbox: &str) -> String {
+    let mut nav = String::from("<aside><nav aria-label=\"Projects\"><h2>Projects</h2><ul>");
+    for item in projects {
+        let path = text(item, "path");
+        let count = items.iter()
+            .filter(|s| text(s, "project") == path)
+            .map(pending_branches)
+            .sum();
+        let current = if path == project { " aria-current=\"true\"" } else { "" };
+        let _ = write!(
+            nav,
+            "<li><a href=\"{}\" title=\"{}\"{current}><strong>{}</strong>{}</a></li>",
+            html(&page_url([("project", path)])),
+            html(path),
+            html(text(item, "name")),
+            merge_badge(count)
+        );
+    }
+    let _ = write!(
+        nav,
+        "</ul></nav><details><summary>Add project</summary>{}{}</details></aside>",
+        form(
+            "add-project",
+            &[],
+            "<label>Repository path <input name=\"path\" required></label>",
+            "Add project"
+        ),
+        link("/?view=repositories", "Find repositories")
+    );
+    nav.push_str("<aside class=\"sandboxes\"><nav aria-label=\"Sandboxes\"><h2>Sandboxes</h2><ul>");
+    let mut empty = true;
+    for item in items.iter().filter(|s| !project.is_empty() && text(s, "project") == project) {
+        empty = false;
+        let name = text(item, "name");
+        let current = if sandbox == name { " aria-current=\"true\"" } else { "" };
+        let status = item["state"].as_str().unwrap_or_else(|| text(item, "status"));
+        let url = |view| page_url([("project", project), ("sandbox", name), ("view", view)]);
+        let count = pending_branches(item);
+        let review = if count == 0 { "Review".into() } else { merge_badge(count) };
+        let review_label = if count == 0 {
+            format!("Review {}", text(item, "label"))
+        } else {
+            format!("Review {} · {count} to merge", text(item, "label"))
+        };
+        let _ = write!(
+            nav,
+            "<li><a href=\"{}\"{current}><strong>{}</strong><small>{} · {}</small></a>\
+             <a class=\"review\" href=\"{}\" aria-label=\"{}\">{review}</a></li>",
+            html(&url("")),
+            html(text(item, "label")),
+            html(text(item, "agent")),
+            html(status),
+            html(&url("review")),
+            html(&review_label)
+        );
+    }
+    if empty {
+        nav.push_str(if project.is_empty() {
+            "<li class=\"hint\">Select a project to see its sandboxes.</li>"
+        } else {
+            "<li class=\"hint\">No sandboxes yet.</li>"
+        });
+    }
+    nav.push_str("</ul></nav></aside>");
+    nav
 }
 
 fn project_index(projects: &[Value]) -> String {
@@ -111,6 +196,24 @@ fn form(action: &str, args: &[(&str, &str)], controls: &str, button: &str) -> St
         hidden("action", action),
         html(button)
     )
+}
+
+fn patch_html(patch: &str) -> String {
+    let mut out = String::new();
+    for line in patch.split_inclusive('\n') {
+        let class = if line.starts_with("@@") || line.starts_with("diff --git ") {
+            "hunk"
+        } else if line.starts_with('+') {
+            "added"
+        } else if line.starts_with('-') {
+            "removed"
+        } else {
+            out.push_str(&html(line));
+            continue;
+        };
+        let _ = write!(out, "<span class=\"{class}\">{}</span>", html(line));
+    }
+    out
 }
 
 fn confirm(label: &str, form: &str) -> String {
@@ -405,37 +508,32 @@ impl Daemon {
             field(&q, "view"),
         );
         let projects = self.projects();
-        let mut nav = String::from("<aside><nav aria-label=\"Projects\"><h2>Projects</h2><ul>");
-        for item in &projects {
-            let path = text(item, "path");
-            let class = if path == project {
-                " class=\"selected\""
-            } else {
-                ""
-            };
-            let _ = write!(
-                nav,
-                "<li{class}>{}</li>",
-                link(&page_url([("project", path)]), text(item, "name"))
-            );
-        }
-        let _ = write!(
-            nav,
-            "</ul></nav>{}{}</aside>",
-            form(
-                "add-project",
-                &[],
-                "<label>Repository path <input name=\"path\" required></label>",
-                "Add project"
-            ),
-            link("/?view=repositories", "Find repositories")
-        );
+
+        // Bound concurrent Git queries and preserve the sandbox list order.
+        let items: Vec<Value> = stream::iter(self.sandboxes.names())
+            .map(|name| async move {
+                if name == sandbox {
+                    self.summary(&name).await
+                } else {
+                    self.sandboxes.summary(&name).await
+                }
+            })
+            .buffered(4)
+            .filter_map(|result| async move { result.ok() })
+            .collect()
+            .await;
+        let selected = items.iter().find(|item| text(item, "name") == sandbox);
+        let project = selected.map_or(project, |item| text(item, "project"));
+        let nav = navigation(&projects, &items, project, sandbox);
         let (title, content): (String, String) = match view {
             "settings" => ("Settings".into(), self.settings(field(&q, "session")).await?),
             "repositories" => ("Find repositories".into(), self.repositories(field(&q, "scope")).await?),
             _ if !sandbox.is_empty() => {
                 self.sandbox(sandbox)?;
-                let item = self.summary(sandbox).await?;
+                let item = match selected {
+                    Some(item) => item.clone(),
+                    None => self.summary(sandbox).await?,
+                };
                 (text(&item, "label").into(), self.sandbox_page(&item, view, field(&q, "branch")).await?)
             }
             _ => match projects.iter().find(|p| text(p, "path") == project) {
@@ -556,37 +654,6 @@ impl Daemon {
                     agent_options(text(issue, "agent"), true), delivery_options(text(issue, "delivery"))), "Save issue"),
                 confirm("Delete issue", &form("delete-issue", &args, "", "Delete issue")));
         }
-        let mut sandboxes = self.sandboxes.saved_sandboxes();
-        sandboxes.retain(|m| m.project.as_deref() == Some(project));
-        let _ = write!(
-            out,
-            "<h2>Sandboxes <span class=\"count\">{}</span></h2>",
-            sandboxes.len()
-        );
-        if sandboxes.is_empty() {
-            out.push_str("<p class=\"empty\">No sandboxes yet.</p>");
-        }
-        for meta in sandboxes {
-            let label = meta.label.as_deref().unwrap_or(&meta.name);
-            let item = self.summary(&meta.name).await?;
-            let status = item["state"]
-                .as_str()
-                .unwrap_or_else(|| text(&item, "status"));
-            let _ = write!(
-                out,
-                "<div class=\"row sandbox\">{} <span>{}</span><span class=\"status\">{}</span>{}</div>",
-                link(
-                    &page_url([("project", project), ("sandbox", &meta.name)]),
-                    label
-                ),
-                html(&meta.agent),
-                html(status),
-                link(
-                    &page_url([("project", project), ("sandbox", &meta.name), ("view", "review")]),
-                    "Review"
-                )
-            );
-        }
         Ok(out)
     }
 
@@ -669,8 +736,8 @@ impl Daemon {
             "activity" => out.push_str(&activity(&self.audit_entries(Some(name), 100))),
             "review" => {
                 let branches = list(&item["branches"]);
-                out.push_str("<h2>Review</h2>");
                 if let Some(issue) = item["issue"].as_str() {
+                    out.push_str("<h2>Issue</h2>");
                     let _ = write!(out, "<p class=\"preserve\">{}</p>", html(issue));
                     if let Some(url) = item["artifact"]["url"]
                         .as_str()
@@ -693,6 +760,12 @@ impl Daemon {
                 }
                 for b in branches {
                     let name = text(b, "branch");
+                    let ahead = b["ahead"].as_u64().unwrap_or(0);
+                    let label = match ahead {
+                        0 => name.to_owned(),
+                        1 => format!("{name} · 1 commit ahead"),
+                        n => format!("{name} · {n} commits ahead"),
+                    };
                     let _ = write!(
                         out,
                         "<div class=\"branch\">{}</div>",
@@ -703,7 +776,7 @@ impl Daemon {
                                 ("view", "review"),
                                 ("branch", name)
                             ]),
-                            name,
+                            &label,
                             branch == name
                         )
                     );
@@ -716,7 +789,7 @@ impl Daemon {
                         )
                         .await?;
                     let branch_args = [args.as_slice(), &[("branch", branch)]].concat();
-                    let _ = write!(out, "<h3>{}</h3><ul>", html(branch));
+                    let _ = write!(out, "<h3>Commits on <code>{}</code></h3><ul>", html(branch));
                     for commit in list(&diff["commits"]) {
                         let _ = write!(
                             out,
@@ -725,7 +798,7 @@ impl Daemon {
                             html(text(commit, "subject"))
                         );
                     }
-                    out.push_str("</ul><ul>");
+                    out.push_str("</ul><h3>Changed files</h3><ul>");
                     for file in list(&diff["files"]) {
                         let notice = if file["runsOnHost"] == true {
                             " · Runs on the host"
@@ -740,7 +813,7 @@ impl Daemon {
                     }
                     let _ = write!(
                         out,
-                        "</ul>{}{}<pre>{}</pre>",
+                        "</ul><div class=\"branch-actions\">{}{}</div><pre class=\"patch\"><code>{}</code></pre>",
                         confirm(
                             "Merge branch",
                             &form("merge", &branch_args, "", "Merge into project")
@@ -749,7 +822,7 @@ impl Daemon {
                             "Delete branch",
                             &form("delete-branch", &branch_args, "", "Delete published branch")
                         ),
-                        html(text(&diff, "patch"))
+                        patch_html(text(&diff, "patch"))
                     );
                     if diff["truncated"] == true {
                         out.push_str("<p>The diff is truncated. View the full diff with Git.</p>");
@@ -927,4 +1000,47 @@ fn activity(entries: &[Value]) -> String {
     }
     out.push_str("</tbody></table>");
     out
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+
+    #[test]
+    fn patch_preserves_whitespace_and_escapes_markup() {
+        assert_eq!(
+            patch_html(" context\n+<a>\n-&"),
+            " context\n<span class=\"added\">+&lt;a&gt;\n</span><span class=\"removed\">-&amp;</span>"
+        );
+    }
+
+    #[test]
+    fn counts_branches_with_new_commits_and_skips_issue_checkpoints() {
+        let mut item = json!({"branches": [
+            {"branch": "main", "ahead": 3},
+            {"branch": "merged", "ahead": 0},
+            {"branch": "wip", "ahead": 1}
+        ]});
+        assert_eq!(pending_branches(&item), 2);
+        item["issue"] = json!("Fix it");
+        assert_eq!(pending_branches(&item), 1);
+    }
+
+    #[test]
+    fn menus_scope_sandboxes_and_link_to_their_reviews() {
+        let projects = [json!({"path": "a", "name": "A"}), json!({"path": "b", "name": "B"})];
+        let items = [
+            json!({"project": "a", "name": "one", "label": "<one>", "branches": [{"ahead": 2}]}),
+            json!({"project": "b", "name": "two", "label": "Other", "branches": []}),
+        ];
+        let nav = navigation(&projects, &items, "a", "one");
+        assert_eq!(nav.matches("aria-current=\"true\"").count(), 2);
+        assert_eq!(nav.matches("class=\"pending\"").count(), 2);
+        assert!(nav.contains("&lt;one&gt;"));
+        assert!(!nav.contains("Other"));
+        assert!(nav.contains("project=a&amp;sandbox=one&amp;view=review"));
+        let other = navigation(&projects, &items, "b", "");
+        assert_eq!(other.matches("class=\"pending\"").count(), 1);
+        assert!(other.contains("Other"));
+    }
 }

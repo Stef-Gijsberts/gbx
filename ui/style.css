@@ -2,6 +2,9 @@
 :root {
   color-scheme: light dark;
   --bg: #f0f3f5;
+  --rail: #f8fafb;
+  --amber: #834400;
+  --tint: #ffedc5;
   --surface: #fff;
   --text: #192833;
   --muted: #526371;
@@ -13,6 +16,9 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #101316;
+    --rail: #14181c;
+    --amber: #ffd48b;
+    --tint: #47321c;
     --surface: #191e23;
     --text: #e6edf2;
     --muted: #afbec9;
@@ -51,19 +57,52 @@ nav a, .brand { text-decoration: none; font-weight: 600; }
 }
 .layout {
   display: grid;
-  grid-template-columns: clamp(16rem, 21vw, 20rem) minmax(0, 1fr);
+  grid-template-columns: clamp(13rem, 16vw, 18rem) clamp(16rem, 20vw, 22rem) minmax(0, 1fr);
   min-height: calc(100vh - 4rem);
 }
-aside { padding: 1.6rem 1rem; background: var(--surface); border-right: 1px solid var(--line); }
+aside {
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+  padding: 1.65rem .65rem;
+  min-width: 0;
+}
+.sandboxes { background: var(--surface); }
 aside nav { display: block; }
 aside h2 { margin: 0 .75rem; color: var(--muted); font-size: .8rem; letter-spacing: .1em; text-transform: uppercase; }
-aside ul { list-style: none; padding: 0; margin: .75rem 0 1.25rem; }
-aside li a { display: block; padding: .65rem .75rem; overflow-wrap: anywhere; color: var(--text); border-radius: .45rem; }
-aside li a:hover { background: var(--bg); text-decoration: none; }
-.selected a, .selected a:hover { color: var(--accent); background: var(--selected); box-shadow: inset 3px 0 currentColor; }
-aside form { padding: 1.25rem 0 0; margin-bottom: .75rem; border-top: 1px solid var(--line); }
+aside ul { list-style: none; padding: 0; margin: 1rem 0; }
+aside li { margin-bottom: .25rem; border-radius: .5rem; overflow-wrap: anywhere; }
+aside li:hover { background: var(--bg); }
+aside li:has([aria-current]) { background: var(--selected); box-shadow: inset 3px 0 var(--accent); }
+aside li a { display: block; padding: .7rem .75rem; color: var(--text); }
+aside li a:hover { text-decoration: none; color: var(--accent); }
+aside li strong { font-weight: 600; }
+aside li [aria-current] strong { color: var(--accent); }
+aside li small { display: block; margin-top: .2rem; color: var(--muted); font-size: .87rem; font-weight: 400; }
+aside li a:has(> strong + .pending), .sandboxes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .3rem;
+}
+.sandboxes li > a:first-child { flex: 1 1 8rem; }
+.sandboxes .review { color: var(--accent); font-size: .85rem; padding: .45rem .6rem; }
+.review:hover { text-decoration: underline; }
+.pending {
+  display: inline-block;
+  background: var(--tint);
+  color: var(--amber);
+  font-size: .78rem;
+  font-weight: 650;
+  padding: .18rem .5rem;
+  border-radius: 1rem;
+  white-space: nowrap;
+}
+.hint { color: var(--muted); padding: 0 .75rem; }
+aside details { border-top: 1px solid var(--line); padding: 1rem .75rem; }
+aside form { margin: .8rem 0; }
 aside label, aside button { width: 100%; }
-aside > a { display: block; text-align: center; font-size: .93rem; }
+aside input { width: 100%; }
 
 main {
   grid-column: 1 / -1;
@@ -72,7 +111,7 @@ main {
   padding: 1.75rem clamp(1rem, 3vw, 3rem) 4rem;
   overflow-wrap: anywhere;
 }
-aside + main { grid-column: 2; }
+aside + main { grid-column: 3; }
 h1 { margin: 0; font-size: 1.9rem; letter-spacing: -.035em; }
 h2 { margin: 1.75rem 0 .65rem; font-size: 1.15rem; }
 p { margin: .5rem 0 1rem; }
@@ -124,14 +163,22 @@ th, td { padding: .65rem; text-align: left; vertical-align: top; }
 th { color: var(--muted); }
 td { border-top: 1px solid var(--line); }
 
-@media (max-width: 680px) {
-  .layout { grid-template-columns: minmax(0, 1fr); align-content: start; }
-  aside + main { grid-column: 1; }
-  aside { padding: 1rem; border-right: 0; border-bottom: 1px solid var(--line); }
-  aside ul { display: flex; flex-wrap: wrap; margin-bottom: .5rem; }
-  aside form { padding-top: .75rem; }
-  aside label { flex: 1; }
-  aside button { width: auto; }
+@media (min-width: 961px) {
+  header { position: sticky; top: 0; z-index: 2; }
+  aside { position: sticky; overflow-y: auto; top: 4rem; height: calc(100vh - 4rem); }
+  html { scroll-padding-top: 5rem; }
+}
+@media (max-width: 960px) {
+  .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; }
+  aside + main { grid-column: 1 / -1; }
+  aside { padding: 1rem .4rem; border-bottom: 1px solid var(--line); max-height: 36vh; overflow-y: auto; }
+  aside h2 { position: sticky; top: -1rem; background: inherit; }
+  aside nav { background: inherit; }
+  aside ul { margin: .5rem 0; }
+  aside details { padding: .65rem .5rem; }
+  aside li a { padding: .5rem; }
+  .sandboxes li { gap: 0; }
+  .sandboxes .review { padding-top: .1rem; }
   .panel { padding: 1rem; }
   main > nav { column-gap: .85rem; }
 }
@@ -173,6 +220,29 @@ main > nav [aria-current] { color: var(--text); text-decoration: underline .18re
 }
 .status, .row .status { color: var(--accent); background: var(--selected); border-color: transparent; }
 .empty { color: var(--muted); border-top: 1px solid var(--line); padding-top: .75rem; }
-.sandbox > a:last-child { padding: .3rem .6rem; border-left: 1px solid var(--line); text-decoration: none; }
-.sandbox > a:last-child:hover { text-decoration: underline; }
 [role=alert] { padding: 1rem; background: var(--surface); border-left: 3px solid #d97736; }
+
+.branch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .65rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+}
+.branch-actions form { margin-top: .75rem; }
+.branch-actions details:last-child :is(summary, button) { color: #b22b42; }
+.patch { tab-size: 4; line-height: 1.65; }
+.patch code { display: block; min-width: 100%; width: max-content; }
+.patch span { display: block; }
+.added { background: #e2f6ec; color: #14583e; }
+.removed { background: #ffeaed; color: #8d2236; }
+.hunk { background: var(--bg); color: var(--muted); font-weight: 600; }
+@media (prefers-color-scheme: dark) {
+  .branch-actions details:last-child :is(summary, button) { color: #ffa2ad; }
+  .added { background: #173c30; color: #acf1cd; }
+  .removed { background: #45232b; color: #ffc4ce; }
+}
