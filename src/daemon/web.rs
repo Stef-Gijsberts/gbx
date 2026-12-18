@@ -132,18 +132,30 @@ fn navigation(projects: &[Value], items: &[Value], project: &str, sandbox: &str)
     let mut nav = String::from("<aside><nav aria-label=\"Projects\"><h2>Projects</h2><ul>");
     for item in projects {
         let path = text(item, "path");
-        let count = items.iter()
-            .filter(|s| text(s, "project") == path)
-            .map(pending_branches)
-            .sum();
+        let mut reviews = items.iter()
+            .filter(|s| text(s, "project") == path && pending_branches(s) > 0);
+        let badge = if let Some(first) = reviews.next() {
+            let others: usize = reviews.map(pending_branches).sum();
+            let count = pending_branches(first) + others;
+            let target = if others == 0 {
+                review_url(first)
+            } else {
+                page_url([("project", path)])
+            };
+            format!(
+                r#"<a class="review" href="{}" aria-label="Review {} · {count} to merge">{}</a>"#,
+                html(&target), html(text(item, "name")), merge_badge(count)
+            )
+        } else {
+            String::new()
+        };
         let current = if path == project { " aria-current=\"true\"" } else { "" };
         let _ = write!(
             nav,
-            "<li><a href=\"{}\" title=\"{}\"{current}><strong>{}</strong>{}</a>{}</li>",
+            "<li><a href=\"{}\" title=\"{}\"{current}><strong>{}</strong></a>{badge}{}</li>",
             html(&page_url([("project", path)])),
             html(path),
             html(text(item, "name")),
-            merge_badge(count),
             item_menu(item, false)
         );
     }
@@ -244,11 +256,20 @@ fn project_index(projects: &[Value]) -> String {
             let path = text(project, "path");
             let _ = write!(
                 out,
-                "<a href=\"{}\"><strong>{}</strong><code>{}</code></a>",
+                r#"<section class="panel"><a href="{}"><strong>{}</strong><code>{}</code></a>"#,
                 html(&page_url([("project", path)])),
                 html(text(project, "name")),
                 html(path)
             );
+            if project["missing"] != true {
+                let _ = write!(
+                    out,
+                    r#"<div class="actions">{}{}</div>"#,
+                    form("launch", &[("project", path), ("agent", "codex")], "", "Launch Codex"),
+                    link(&page_url([("project", path), ("view", "issue")]), "Add issue")
+                );
+            }
+            out.push_str("</section>");
         }
         out.push_str("</div>");
     }
@@ -689,14 +710,15 @@ impl Daemon {
             tab(&page_url(settings_args), "Project settings", view == "project-settings"),
             link(&page_url([("project", project), ("view", view)]), "Refresh")
         );
+        let (action, label) = if item["paused"] == true {
+            ("resume", "Resume queue")
+        } else {
+            ("pause", "Pause queue")
+        };
+        let queue_control = form(action, &project_args, "", label);
         if view == "queue" {
-            let (action, label) = if item["paused"] == true {
-                ("resume", "Resume queue")
-            } else {
-                ("pause", "Pause queue")
-            };
             out.push_str("<p>Pausing prevents new issues from starting. Running agents continue.</p>");
-            out.push_str(&form(action, &project_args, "", label));
+            out.push_str(&queue_control);
             return Ok(out);
         }
         let agent = agent_options(text(item, "agent"), true);
@@ -746,11 +768,10 @@ impl Daemon {
                 "",
             );
             let _ = write!(out, "<section class=\"panel\"><h2>Launch agent</h2>{}</section>\
-                <details class=\"panel composer\"{}><summary>New issue</summary>{}</details>",
+                <section class=\"panel\"><h2>New issue</h2>{}</section>",
                 form("launch", &project_args, &format!("<label>Agent {}</label><label>Base branch {base}</label>\
                     <label>Sandbox name <input{} name=\"name\" placeholder=\"Automatic\"></label>\
                     <label><input type=\"checkbox\" name=\"offline\" value=\"yes\"> Offline</label>", agent_options("codex", false), if view == "launch" { " autofocus" } else { "" }), "Launch"),
-                if view == "issue" { " open" } else { "" },
                 form("add-issue", &project_args, &format!("<label>Description <textarea{} name=\"text\" maxlength=\"20000\" required></textarea></label>\
                     <label>Agent {agent}</label><label>Review {delivery}</label>", if view == "issue" { " autofocus" } else { "" }), "Queue issue"));
         }
@@ -758,7 +779,7 @@ impl Daemon {
         backlog.retain(|issue| text(issue, "project") == project);
         let _ = write!(
             out,
-            "<h2>Queue <span class=\"count\">{}</span>{}</h2>",
+            r#"<div class="actions"><h2>Queue <span class="count">{}</span>{}</h2>{queue_control}</div>"#,
             backlog.len(),
             if item["paused"] == true { " (paused)" } else { "" }
         );
@@ -1197,6 +1218,32 @@ mod navigation_tests {
         assert!(item_menu(&item, true).contains("Stop sandbox"));
         item["status"] = json!("stopped");
         assert!(item_menu(&item, true).contains("Start sandbox"));
+    }
+
+    #[test]
+    fn project_cards_offer_shortcuts_only_for_available_repositories() {
+        let cards = project_index(&[
+            json!({"path": "a", "name": "A"}),
+            json!({"path": "b", "name": "B", "missing": true}),
+        ]);
+        assert_eq!(cards.matches("Launch Codex").count(), 1);
+        assert!(cards.contains(&hidden("project", "a")));
+        assert!(cards.contains(&hidden("agent", "codex")));
+        assert!(cards.contains("project=a&amp;view=issue"));
+        assert!(!cards.contains("project=b&amp;view=issue"));
+    }
+
+    #[test]
+    fn project_badge_skips_selection_only_for_one_sandbox_with_work() {
+        let projects = [json!({"path": "a", "name": "A"})];
+        let items = ["one", "two"].map(|name| json!({
+            "project": "a", "name": name, "branches": [{"branch": "fix", "ahead": 1}]
+        }));
+        let single = navigation(&projects, &items[..1], "", "");
+        assert!(single.contains("sandbox=one&amp;view=review&amp;branch=fix"));
+        let multiple = navigation(&projects, &items, "", "");
+        assert!(!multiple.contains("sandbox=one"));
+        assert!(multiple.contains("2 to merge"));
     }
 
     #[test]

@@ -6,6 +6,11 @@ Install with `guix package -f guix.scm`. From a checkout, use `cargo run -p gbx 
 for the browser UI, or build the workspace for the desktop window. Container launches require
 a static `gbx-sandbox` helper, which the Guix package builds and installs.
 
+On a project card, **Launch Codex** starts a sandbox with an automatic name and base
+branch and networking enabled. Select the project name to customize the launch.
+**Add issue** focuses the description so you can type and choose **Queue issue**.
+Pause or resume the queue beside its heading on the project page.
+
 Open a session from the sandbox page or run `gbx terminal SESSION` in your own terminal.
 The **Open terminal** button starts a separate Alacritty window. Press Ctrl+] to detach without
 stopping the session. Use **Refresh** to update the browser or desktop page.
@@ -21,8 +26,8 @@ to add an issue in the current project. With a sandbox selected, **Ctrl+Shift+T*
 shows its terminal sessions and **Ctrl+Shift+R** opens review.
 
 The **Projects** and **Sandboxes** menus show how many published branches have new
-commits ahead of their base. To merge a pushed branch, open its project and click
-the **to merge** badge or **Review** beside the sandbox.
+commits ahead of their base. Click the project’s **to merge** badge to open review directly when only one
+sandbox has pending work. If several do, choose a badge beside a sandbox.
 A single pending branch opens directly. Otherwise, select one under **Published branches**.
 Inspect the diff. Expand **Merge branch**
 below the file list and choose **Merge into project**.
