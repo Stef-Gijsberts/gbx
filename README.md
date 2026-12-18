@@ -30,6 +30,8 @@ below the file list and choose **Merge into project**.
 To regenerate the packaged agent definitions, run `cargo run -p gbx --bin update-agents`.
 Pass `-- --check` to print the registry versions without updating the definitions.
 
+For architectural changes, consult the [architecture decision log](docs/adr/README.md).
+
 **SLOP ALERT.** I made gbx to scratch an itch. It was generated entirely with AI tools, including agents run through gbx itself. I did not read *any* of the code.
 
 Also, this project **is not** endorsed by or affiliated with the Gnu Guix project in any way. In fact, **gbx contains proprietary software** like Claude Code. So please do NOT promote it or ask for help with this project on any official Guix communication channels.

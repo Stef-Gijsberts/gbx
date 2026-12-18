@@ -1,0 +1,15 @@
+# Architecture decision records
+
+gbx uses an architecture decision record (ADR) to capture one significant
+decision, why it was made, and what follows from it. The records use a compact
+Markdown format based on [Markdown Architectural Decision Records](https://adr.github.io/madr/).
+
+Follow the [repository instructions](../../AGENTS.md) when making architectural
+changes. Copy the [template](template.md) to the next available four-digit
+number followed by a short kebab-case title, such as
+`0002-describe-the-decision.md`. Add it to the index and update its status
+here when it changes.
+
+| ADR | Status |
+| --- | --- |
+| [0001. Record architectural decisions](0001-record-architectural-decisions.md) | Accepted |
