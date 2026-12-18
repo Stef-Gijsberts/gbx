@@ -17,9 +17,17 @@
   #:use-module (gnu packages webkit)
   #:use-module ((guix licenses) #:prefix license:))
 
-(define vcs-file?
-  (or (git-predicate (dirname (dirname (current-source-directory))))
-      (const #t)))
+(define source-file?
+  (let* ((checkout (canonicalize-path
+                    (string-append (current-source-directory) "/../..")))
+         (vcs-file? (or (git-predicate checkout) (const #t)))
+         ;; Keep documentation-only edits from invalidating the package source.
+         (documentation (map (lambda (name) (string-append checkout "/" name))
+                             '("docs" "README.md" "SECURITY.md" "screenshot.png"
+                               "AGENTS.md" "CLAUDE.md" "GEMINI.md"))))
+    (lambda (file stat)
+      (and (not (member file documentation))
+           (vcs-file? file stat)))))
 
 (define-public gbx
   (package
@@ -27,15 +35,21 @@
     (version "0.3.0")
     (source (local-file "../.." "gbx-checkout"
                         #:recursive? #t
-                        #:select? vcs-file?))
+                        #:select? source-file?))
     (build-system cargo-build-system)
     (arguments
      (list
       #:install-source? #f
       #:cargo-build-flags ''("--release" "--workspace")
-      #:cargo-test-flags ''("--workspace")
+      #:cargo-test-flags ''("--release" "--workspace")
       #:phases
       #~(modify-phases %standard-phases
+          ;; Reuse the release dependencies for tests. Keep optimization while
+          ;; allowing more parallel code generation and avoiding cross-crate LTO.
+          (add-before 'build 'set-cargo-profile
+            (lambda _
+              (setenv "CARGO_PROFILE_RELEASE_LTO" "false")
+              (setenv "CARGO_PROFILE_RELEASE_CODEGEN_UNITS" "16")))
           ;; File names gbx uses at run time (see src/config.rs).
           (add-before 'build 'set-file-names
             (lambda _
@@ -59,10 +73,6 @@
                       "--" "-C" "target-feature=+crt-static"
                       "-C" "relocation-model=static"
                       "-L" (string-append "native=" #$glibc:static "/lib"))))
-          ;; The tests run what was just built, not the installed files.
-          (add-before 'check 'use-the-checkout
-            (lambda _
-              (unsetenv "GBX_WINDOW")))
           (replace 'install
             (lambda _
               (let ((bin (string-append #$output "/bin"))

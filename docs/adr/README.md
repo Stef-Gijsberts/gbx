@@ -13,3 +13,4 @@ here when it changes.
 | ADR | Status |
 | --- | --- |
 | [0001. Record architectural decisions](0001-record-architectural-decisions.md) | Accepted |
+| [0002. Reuse build work in the Guix package](0002-reuse-build-work-in-the-guix-package.md) | Accepted |
