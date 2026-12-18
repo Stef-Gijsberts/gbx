@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 :root {
   color-scheme: light dark;
+  --danger: #ac243e;
   --bg: #f0f3f5;
   --rail: #f8fafb;
   --amber: #834400;
@@ -15,6 +16,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    --danger: #ffa2ad;
     --bg: #101316;
     --rail: #14181c;
     --amber: #ffd48b;
@@ -28,6 +30,8 @@
   }
 }
 * { box-sizing: border-box; }
+.skip { position: fixed; top: -6rem; left: 1rem; z-index: 3; background: var(--surface); padding: .75rem; }
+.skip:focus { top: .5rem; }
 body { margin: 0; background: var(--bg); color: var(--text); accent-color: var(--accent); }
 a, summary { color: var(--accent); text-underline-offset: .2em; }
 a:hover { text-decoration: underline; }
@@ -131,6 +135,17 @@ main > nav a:last-child { margin-left: auto; }
 .row { padding: .8rem 1rem; }
 .row > :first-child { margin-right: auto; }
 .row > a { font-weight: 600; }
+.session > div { flex: 1 1 14rem; }
+.session code { user-select: all; }
+.session + .actions, .controls .actions { margin-top: 1rem; }
+.controls .actions { padding-top: 1rem; border-top: 1px solid var(--line); }
+.controls .actions > form:first-child { margin-right: auto; }
+details[open] > summary + form { margin-top: .75rem; }
+@media (max-width: 600px) {
+  .session > div { flex-basis: 100%; }
+  .session > form { margin-right: auto; }
+  main :is(button, select, input:not([type=checkbox])) { min-height: 3rem; }
+}
 form { align-items: flex-end; max-width: 100%; }
 main > form { margin: .75rem 0; }
 label { display: flex; flex-direction: column; min-width: 0; gap: .35rem; color: var(--muted); font-size: .92rem; font-weight: 550; }
@@ -150,8 +165,8 @@ button, input, select, textarea {
 button, select, input:not([type=checkbox]) { min-height: 2.5rem; }
 button { cursor: pointer; background: var(--surface); color: var(--accent); font-weight: 600; padding-inline: 1rem; }
 button:hover { background: var(--selected); border-color: var(--accent); }
-aside button, .panel > form > button { background: var(--accent); border-color: var(--accent); color: var(--surface); }
-aside button:hover, .panel > form > button:hover { filter: brightness(.9); }
+aside button, .panel:not(.controls) > form > button, .session > form > button { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+aside button:hover, .panel:not(.controls) > form > button:hover, .session > form > button:hover { filter: brightness(.9); }
 textarea { min-height: 5rem; resize: vertical; }
 details { padding: .4rem 0; }
 summary { cursor: pointer; font-weight: 550; }
@@ -208,7 +223,7 @@ td { border-top: 1px solid var(--line); }
 main > nav [aria-current] { color: var(--text); text-decoration: underline .18rem var(--accent); text-underline-offset: .5rem; }
 .composer summary { font-size: 1.05rem; }
 .panel[open] summary + form { margin-top: 1rem; }
-.count, .status {
+.count {
   display: inline-block;
   vertical-align: middle;
   padding: .15rem .65rem;
@@ -218,7 +233,12 @@ main > nav [aria-current] { color: var(--text); text-decoration: underline .18re
   background: var(--surface);
   border: 1px solid var(--line);
 }
-.status, .row .status { color: var(--accent); background: var(--selected); border-color: transparent; }
+.state { margin-left: .25em; display: inline-flex; align-items: center; gap: .38em; font-weight: 600; }
+.state::before { content: ""; width: .56em; height: .56em; border-radius: 50%; background: currentColor; }
+.live { color: var(--accent); }
+.idle { color: var(--muted); }
+.attention { color: var(--amber); }
+.failed { color: var(--danger); }
 .empty { color: var(--muted); border-top: 1px solid var(--line); padding-top: .75rem; }
 [role=alert] { padding: 1rem; background: var(--surface); border-left: 3px solid #d97736; }
 
@@ -234,7 +254,10 @@ main > nav [aria-current] { color: var(--text); text-decoration: underline .18re
   border-radius: .65rem;
 }
 .branch-actions form { margin-top: .75rem; }
-.branch-actions details:last-child :is(summary, button) { color: #b22b42; }
+details:has(> form > input[name=action]:is([value^="delete-"], [value^="remove-"], [value="kill"], [value="policy-reset"])) > summary,
+form:has(> input[name=action]:is([value^="delete-"], [value^="remove-"], [value="kill"], [value="policy-reset"], [value="stop"])) > button {
+  color: var(--danger);
+}
 .patch { tab-size: 4; line-height: 1.65; }
 .patch code { display: block; min-width: 100%; width: max-content; }
 .patch span { display: block; }
@@ -242,7 +265,6 @@ main > nav [aria-current] { color: var(--text); text-decoration: underline .18re
 .removed { background: #ffeaed; color: #8d2236; }
 .hunk { background: var(--bg); color: var(--muted); font-weight: 600; }
 @media (prefers-color-scheme: dark) {
-  .branch-actions details:last-child :is(summary, button) { color: #ffa2ad; }
   .added { background: #173c30; color: #acf1cd; }
   .removed { background: #45232b; color: #ffc4ce; }
 }

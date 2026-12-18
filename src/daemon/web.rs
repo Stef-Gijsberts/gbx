@@ -55,12 +55,40 @@ fn tab(url: &str, title: &str, current: bool) -> String {
     }
 }
 
-fn pending_branches(item: &Value) -> usize {
+fn pending(item: &Value) -> impl Iterator<Item = &Value> {
     list(&item["branches"])
         .iter()
-        .filter(|b| b["ahead"].as_u64().unwrap_or(0) > 0
+        .filter(move |b| b["ahead"].as_u64().unwrap_or(0) > 0
             && !(item.get("issue").is_some() && b["branch"] == "wip"))
-        .count()
+}
+
+fn pending_branches(item: &Value) -> usize {
+    pending(item).count()
+}
+
+fn review_url(item: &Value) -> String {
+    let mut branches = pending(item);
+    let branch = match (branches.next(), branches.next()) {
+        (Some(only), None) => text(only, "branch"),
+        _ => "",
+    };
+    page_url([
+        ("project", text(item, "project")),
+        ("sandbox", text(item, "name")),
+        ("view", "review"),
+        ("branch", branch),
+    ])
+}
+
+fn state_label(item: &Value) -> String {
+    let state = item["state"].as_str().unwrap_or_else(|| text(item, "status"));
+    let tone = match state {
+        "running" | "working" | "merging" => "live",
+        "review" | "waiting" | "starting" => "attention",
+        "failed" => "failed",
+        _ => "idle",
+    };
+    format!("<span class=\"state {tone}\">{}</span>", html(state))
 }
 
 fn merge_badge(count: usize) -> String {
@@ -106,7 +134,6 @@ fn navigation(projects: &[Value], items: &[Value], project: &str, sandbox: &str)
         empty = false;
         let name = text(item, "name");
         let current = if sandbox == name { " aria-current=\"true\"" } else { "" };
-        let status = item["state"].as_str().unwrap_or_else(|| text(item, "status"));
         let url = |view| page_url([("project", project), ("sandbox", name), ("view", view)]);
         let count = pending_branches(item);
         let review = if count == 0 { "Review".into() } else { merge_badge(count) };
@@ -117,13 +144,13 @@ fn navigation(projects: &[Value], items: &[Value], project: &str, sandbox: &str)
         };
         let _ = write!(
             nav,
-            "<li><a href=\"{}\"{current}><strong>{}</strong><small>{} · {}</small></a>\
+            "<li><a href=\"{}\"{current}><strong>{}</strong><small>{} {}</small></a>\
              <a class=\"review\" href=\"{}\" aria-label=\"{}\">{review}</a></li>",
             html(&url("")),
             html(text(item, "label")),
             html(text(item, "agent")),
-            html(status),
-            html(&url("review")),
+            state_label(item),
+            html(&review_url(item)),
             html(&review_label)
         );
     }
@@ -229,9 +256,9 @@ fn page(status: u16, title: &str, nav: &str, content: &str) -> Response<Body> {
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
         <title>{title} · gbx</title><link rel=\"stylesheet\" href=\"/style.css\"></head>\
-        <body><header><a class=\"brand\" href=\"/\">gbx</a><nav aria-label=\"Global\">\
+        <body><a class=\"skip\" href=\"#main\">Skip to content</a><header><a class=\"brand\" href=\"/\">gbx</a><nav aria-label=\"Global\">\
         <a href=\"/?view=settings\">Settings</a></nav></header>\
-        <div class=\"layout\">{nav}<main id=\"main\">{content}</main></div></body></html>"
+        <div class=\"layout\">{nav}<main id=\"main\" tabindex=\"-1\">{content}</main></div></body></html>"
     );
     builder(status)
         .header("Content-Type", "text/html; charset=utf-8")
@@ -663,14 +690,10 @@ impl Daemon {
         let args = [("project", project), ("sandbox", name), ("view", view)];
         let url = |view| page_url([("project", project), ("sandbox", name), ("view", view)]);
         let mut out = format!(
-            "<h1>{}</h1><p>{} <span class=\"status\">{}</span></p><nav>{} {} {} {} {} {}</nav>",
+            "<h1>{}</h1><p>{} {}</p><nav>{} {} {} {} {} {}</nav>",
             html(text(item, "label")),
             html(text(item, "agent")),
-            html(
-                item["state"]
-                    .as_str()
-                    .unwrap_or_else(|| text(item, "status"))
-            ),
+            state_label(item),
             link(&page_url([("project", project)]), "Project"),
             tab(&url(""), "Terminal", view == ""),
             tab(&url("review"), "Review", view == "review"),
@@ -688,6 +711,9 @@ impl Daemon {
             "network" => {
                 let entries = self.network(Some(name), 200);
                 out.push_str("<h2>Network connections</h2>");
+                if entries.is_empty() {
+                    out.push_str("<p class=\"empty\">No network connections recorded.</p>");
+                }
                 for entry in &entries {
                     let host = text(entry, "host");
                     let port = entry["port"].as_u64().unwrap_or(443);
@@ -754,7 +780,8 @@ impl Daemon {
                 }
                 out.push_str("<h2>Published branches</h2>");
                 if branches.is_empty() {
-                    out.push_str("<p>No published branches yet.</p>");
+                    out.push_str("<p class=\"empty\">No published branches yet. Publish your sandbox branches to review them here.</p>");
+                    out.push_str(&form("push", &args, "", "Publish branches"));
                 } else {
                     out.push_str("<p>Select a branch to inspect its changes or merge it into the project.</p>");
                 }
@@ -831,7 +858,11 @@ impl Daemon {
             }
             _ => {
                 out.push_str("<h2>Terminal sessions</h2>");
-                for session in list(&item["sessions"]) {
+                let sessions = list(&item["sessions"]);
+                if sessions.is_empty() {
+                    out.push_str("<p class=\"empty\">Start an agent or open a shell to work in this sandbox.</p>");
+                }
+                for session in sessions {
                     out.push_str(&terminal_controls(session, &args));
                 }
                 let shell = [args.as_slice(), &[("shell", "yes")]].concat();
@@ -843,7 +874,7 @@ impl Daemon {
                 );
                 let _ = write!(
                     out,
-                    "<h2>Sandbox controls</h2>{}<div class=\"actions\">{}{}{}</div>",
+                    "<details class=\"panel controls\"><summary>Sandbox controls</summary>{}<div class=\"actions\">{}{}{}</div></details>",
                     form(
                         "rename",
                         &args,
@@ -977,12 +1008,15 @@ fn terminal_controls(session: &Value, args: &[(&str, &str)]) -> String {
             session["code"]
         );
     }
-    format!("<div class=\"row\"><div><strong>{label}</strong><br><code>gbx terminal {}</code></div>{}{}</div>",
+    format!("<div class=\"row session\"><div><strong>{label}</strong><br><code>gbx terminal {}</code></div>{}{}</div>",
         html(id), form("open-terminal", &fields, "", "Open terminal"),
         confirm("End session", &form("kill", &fields, "", "End session")))
 }
 
 fn activity(entries: &[Value]) -> String {
+    if entries.is_empty() {
+        return "<h2>Activity</h2><p class=\"empty\">No activity recorded.</p>".into();
+    }
     let mut out = String::from("<h2>Activity</h2><table><thead><tr><th>Time</th><th>Event</th><th>Details</th></tr></thead><tbody>");
     for entry in entries.iter().rev() {
         let mut details = entry.clone();
@@ -1024,6 +1058,17 @@ mod navigation_tests {
         assert_eq!(pending_branches(&item), 2);
         item["issue"] = json!("Fix it");
         assert_eq!(pending_branches(&item), 1);
+    }
+
+    #[test]
+    fn review_shortcut_only_selects_a_unique_pending_branch() {
+        let mut item = json!({"project": "p", "name": "s", "branches": [
+            {"branch": "feature/ui", "ahead": 2},
+            {"branch": "main", "ahead": 0}
+        ]});
+        assert_eq!(review_url(&item), "/?project=p&sandbox=s&view=review&branch=feature%2Fui");
+        item["branches"][1]["ahead"] = json!(1);
+        assert_eq!(review_url(&item), "/?project=p&sandbox=s&view=review");
     }
 
     #[test]

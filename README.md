@@ -13,7 +13,8 @@ stopping the session. Use **Refresh** to update the browser or desktop page.
 The **Projects** and **Sandboxes** menus show how many published branches have new
 commits ahead of their base. To merge a pushed branch, open its project and click
 the **to merge** badge or **Review** beside the sandbox.
-Under **Published branches**, select the branch and inspect its diff. Expand **Merge branch**
+A single pending branch opens directly. Otherwise, select one under **Published branches**.
+Inspect the diff. Expand **Merge branch**
 below the file list and choose **Merge into project**.
 
 To regenerate the packaged agent definitions, run `cargo run -p gbx --bin update-agents`.
