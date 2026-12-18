@@ -162,7 +162,8 @@ fn navigation(projects: &[Value], items: &[Value], project: &str, sandbox: &str)
     let _ = write!(
         nav,
         "</ul></nav><details><summary>Add project</summary>{}{}</details></aside>",
-        form(
+        form_as(
+            "primary",
             "add-project",
             &[],
             "<label>Repository path <input name=\"path\" required></label>",
@@ -249,7 +250,16 @@ fn removal_confirmation(project: &str, sandbox: Option<&Value>, items: &[Value])
 fn project_index(projects: &[Value]) -> String {
     let mut out = String::from("<h1>Projects</h1>");
     if projects.is_empty() {
-        out.push_str("<p>Add a repository by path or browse for one to launch your first agent.</p>");
+        out.push_str(&format!(
+            "<p class=\"lead\">Add a Git repository to run coding agents on it in disposable sandboxes. \
+             Their work comes back as branches you review and merge.</p>\
+             <section class=\"panel\"><h2>Add a project</h2>{}<p>{}</p></section>",
+            form_as("primary", "add-project", &[],
+                "<label>Repository path <input name=\"path\" placeholder=\"/home/you/src/project\" required></label>",
+                "Add project"),
+            link("/?view=repositories", "Or find repositories on this computer")
+        ));
+        return out;
     } else {
         out.push_str("<div class=\"repositories\">");
         for project in projects {
@@ -265,7 +275,7 @@ fn project_index(projects: &[Value]) -> String {
                 let _ = write!(
                     out,
                     r#"<div class="actions">{}{}</div>"#,
-                    form("launch", &[("project", path), ("agent", "codex")], "", "Launch Codex"),
+                    form_as("primary", "launch", &[("project", path), ("agent", "codex")], "", "Launch Codex"),
                     link(&page_url([("project", path), ("view", "issue")]), "Add issue")
                 );
             }
@@ -273,7 +283,7 @@ fn project_index(projects: &[Value]) -> String {
         }
         out.push_str("</div>");
     }
-    out.push_str(&link("/?view=repositories", "Find repositories"));
+    out.push_str(&format!("<p>{}</p>", link("/?view=repositories", "Find repositories")));
     out
 }
 
@@ -304,12 +314,17 @@ fn select<'a>(
 }
 
 fn form(action: &str, args: &[(&str, &str)], controls: &str, button: &str) -> String {
+    form_as("", action, args, controls, button)
+}
+
+/// A form whose button is the main call to action when `class` is "primary".
+fn form_as(class: &str, action: &str, args: &[(&str, &str)], controls: &str, button: &str) -> String {
     let fields = args
         .iter()
         .map(|(key, value)| hidden(key, value))
         .collect::<String>();
     format!(
-        "<form method=\"post\" action=\"/actions\">{}{fields}{controls}<button>{}</button></form>",
+        "<form class=\"{class}\" method=\"post\" action=\"/actions\">{}{fields}{controls}<button>{}</button></form>",
         hidden("action", action),
         html(button)
     )
@@ -720,8 +735,8 @@ impl Daemon {
             "<h1>{}</h1><p><code>{}</code></p><nav>{} {} {}</nav>",
             html(text(item, "name")),
             html(project),
-            tab(&page_url(project_args), "Project", view != "project-settings"),
-            tab(&page_url(settings_args), "Project settings", view == "project-settings"),
+            tab(&page_url(project_args), "Work", view != "project-settings"),
+            tab(&page_url(settings_args), "Settings", view == "project-settings"),
             link(&page_url([("project", project), ("view", view)]), "Refresh")
         );
         let (action, label) = if item["paused"] == true {
@@ -781,13 +796,20 @@ impl Daemon {
                 ),
                 "",
             );
-            let _ = write!(out, "<section class=\"panel\"><h2>Launch agent</h2>{}</section>\
-                <section class=\"panel\"><h2>New issue</h2>{}</section>",
-                form("launch", &project_args, &format!("<label>Agent {}</label><label>Base branch {base}</label>\
+            let focus = |on: bool| if on { " autofocus" } else { "" };
+            let _ = write!(out, "<div class=\"cards\">\
+                <section class=\"panel\"><h2>Run an agent</h2><p>Start a sandbox and open an agent terminal in it.</p>{}</section>\
+                <section class=\"panel\"><h2>Queue an issue</h2><p>Describe the work. An agent picks it up and delivers a result.</p>{}</section></div>",
+                form_as("primary", "launch", &project_args, &format!(
+                    "<details class=\"more\"{}><summary>Options</summary><label>Agent {}</label><label>Base branch {base}</label>\
                     <label>Sandbox name <input{} name=\"name\" placeholder=\"Automatic\"></label>\
-                    <label><input type=\"checkbox\" name=\"offline\" value=\"yes\"> Offline</label>", agent_options("codex", false), if view == "launch" { " autofocus" } else { "" }), "Launch"),
-                form("add-issue", &project_args, &format!("<label>Description <textarea{} name=\"text\" maxlength=\"20000\" required></textarea></label>\
-                    <label>Agent {agent}</label><label>Review {delivery}</label>", if view == "issue" { " autofocus" } else { "" }), "Queue issue"));
+                    <label><input type=\"checkbox\" name=\"offline\" value=\"yes\"> Offline</label></details>",
+                    if view == "launch" { " open" } else { "" }, agent_options("codex", false),
+                    focus(view == "launch")), "Launch"),
+                form_as("primary", "add-issue", &project_args, &format!(
+                    "<label>Description <textarea{} name=\"text\" maxlength=\"20000\" rows=\"3\" required></textarea></label>\
+                    <details class=\"more\"><summary>Options</summary><label>Agent {agent}</label><label>Review {delivery}</label></details>",
+                    focus(view == "issue")), "Queue issue"));
         }
         let mut backlog = self.backlog.list();
         backlog.retain(|issue| text(issue, "project") == project);
@@ -822,7 +844,7 @@ impl Daemon {
             html(text(item, "label")),
             html(text(item, "agent")),
             state_label(item),
-            link(&page_url([("project", project)]), "Project"),
+            link(&page_url([("project", project)]), "← Project"),
             tab(&url(""), "Terminal", view == ""),
             tab(&url("review"), "Review", view == "review"),
             tab(&url("network"), "Network", view == "network"),
@@ -917,16 +939,16 @@ impl Daemon {
                     }
                     if !matches!(text(item, "state"), "merged" | "merging") {
                         let _ = write!(out, "{}{}",
-                            form("accept", &args, "", "Accept issue"),
-                            form("send-back", &args, "<label>Feedback <textarea name=\"text\" maxlength=\"20000\" required></textarea></label>", "Send back"));
+                            form_as("primary", "accept", &args, "", "Accept issue"),
+                            form("send-back", &args, "<label>Feedback <textarea name=\"text\" maxlength=\"20000\" rows=\"2\" required></textarea></label>", "Send back"));
                     }
                 }
                 out.push_str("<h2>Published branches</h2>");
                 if branches.is_empty() {
                     out.push_str("<p class=\"empty\">No published branches yet. Publish your sandbox branches to review them here.</p>");
-                    out.push_str(&form("push", &args, "", "Publish branches"));
+                    out.push_str(&form_as("primary", "push", &args, "", "Publish branches"));
                 } else {
-                    out.push_str("<p>Select a branch to inspect its changes or merge it into the project.</p>");
+                    out.push_str("<p>Choose a branch to read its changes, then merge it into the project.</p>");
                 }
                 for b in branches {
                     let name = text(b, "branch");
@@ -984,10 +1006,7 @@ impl Daemon {
                     let _ = write!(
                         out,
                         "</ul><div class=\"branch-actions\">{}{}</div><pre class=\"patch\"><code>{}</code></pre>",
-                        confirm(
-                            "Merge branch",
-                            &form("merge", &branch_args, "", "Merge into project")
-                        ),
+                        form_as("primary", "merge", &branch_args, "", "Merge into project"),
                         confirm(
                             "Delete branch",
                             &form("delete-branch", &branch_args, "", "Delete published branch")
@@ -1000,10 +1019,9 @@ impl Daemon {
                 }
             }
             _ => {
-                out.push_str("<h2>Terminal sessions</h2>");
                 let sessions = list(&item["sessions"]);
                 if sessions.is_empty() {
-                    out.push_str("<p class=\"empty\">Start an agent or open a shell to work in this sandbox.</p>");
+                    out.push_str("<p class=\"empty\">No terminals yet. Start the agent, or a plain shell, to work in this sandbox.</p>");
                 }
                 for session in sessions {
                     out.push_str(&terminal_controls(session, &args));
@@ -1012,12 +1030,12 @@ impl Daemon {
                 let _ = write!(
                     out,
                     "<div class=\"actions\">{}{}</div>",
-                    form("new-session", &args, "", "Start agent terminal"),
+                    form_as(if sessions.is_empty() { "primary" } else { "" }, "new-session", &args, "", "Start agent"),
                     form("new-session", &shell, "", "Start shell")
                 );
                 let _ = write!(
                     out,
-                    "<details class=\"panel controls\"><summary>Sandbox controls</summary>{}<div class=\"actions\">{}{}{}</div></details>",
+                    "<details class=\"panel controls\"><summary>More</summary>{}<div class=\"actions\">{}{}{}</div></details>",
                     rename(),
                     publish(),
                     power(),
@@ -1141,7 +1159,7 @@ fn terminal_controls(session: &Value, args: &[(&str, &str)]) -> String {
         );
     }
     format!("<div class=\"row session\"><div><strong>{label}</strong><br><code>gbx terminal {}</code></div>{}{}</div>",
-        html(id), form("open-terminal", &fields, "", "Open terminal"),
+        html(id), form_as("primary", "open-terminal", &fields, "", "Open terminal"),
         confirm("End session", &form("kill", &fields, "", "End session")))
 }
 

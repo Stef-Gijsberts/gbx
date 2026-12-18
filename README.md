@@ -29,8 +29,7 @@ The **Projects** and **Sandboxes** menus show how many published branches have n
 commits ahead of their base. Click the project’s **to merge** badge to open review directly when only one
 sandbox has pending work. If several do, choose a badge beside a sandbox.
 A single pending branch opens directly. Otherwise, select one under **Published branches**.
-Inspect the diff. Expand **Merge branch**
-below the file list and choose **Merge into project**.
+Inspect the diff, then choose **Merge into project** from the bar above it.
 
 To regenerate the packaged agent definitions, run `cargo run -p gbx --bin update-agents`.
 Pass `-- --check` to print the registry versions without updating the definitions.
