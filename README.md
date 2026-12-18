@@ -10,6 +10,10 @@ Open a session from the sandbox page or run `gbx terminal SESSION` in your own t
 The **Open terminal** button starts a separate Alacritty window. Press Ctrl+] to detach without
 stopping the session. Use **Refresh** to update the browser or desktop page.
 
+To merge a pushed branch, open its project and choose **Review** on the sandbox row.
+Under **Published branches**, select the branch and inspect its diff. Expand **Merge branch**
+below the file list and choose **Merge into project**.
+
 To regenerate the packaged agent definitions, run `cargo run -p gbx --bin update-agents`.
 Pass `-- --check` to print the registry versions without updating the definitions.
 

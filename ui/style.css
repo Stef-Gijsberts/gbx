@@ -135,3 +135,44 @@ td { border-top: 1px solid var(--line); }
   .panel { padding: 1rem; }
   main > nav { column-gap: .85rem; }
 }
+
+.repositories {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0;
+}
+.repositories a, .branch a {
+  display: block;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  padding: 1rem 1.2rem;
+  text-decoration: none;
+}
+.repositories strong { font-size: 1.1rem; color: var(--accent); }
+.repositories code { display: block; color: var(--muted); margin-top: .35rem; }
+.branch a { margin: .4rem 0; padding-block: .7rem; font-family: monospace; }
+.repositories a:hover, .branch a:hover, .branch [aria-current] {
+  border-color: var(--accent);
+  background: var(--selected);
+}
+main > nav [aria-current] { color: var(--text); text-decoration: underline .18rem var(--accent); text-underline-offset: .5rem; }
+.composer summary { font-size: 1.05rem; }
+.panel[open] summary + form { margin-top: 1rem; }
+.count, .status {
+  display: inline-block;
+  vertical-align: middle;
+  padding: .15rem .65rem;
+  border-radius: 1rem;
+  font-size: .86rem;
+  font-weight: 600;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.status, .row .status { color: var(--accent); background: var(--selected); border-color: transparent; }
+.empty { color: var(--muted); border-top: 1px solid var(--line); padding-top: .75rem; }
+.sandbox > a:last-child { padding: .3rem .6rem; border-left: 1px solid var(--line); text-decoration: none; }
+.sandbox > a:last-child:hover { text-decoration: underline; }
+[role=alert] { padding: 1rem; background: var(--surface); border-left: 3px solid #d97736; }

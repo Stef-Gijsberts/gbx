@@ -45,6 +45,36 @@ fn link(url: &str, title: &str) -> String {
     format!("<a href=\"{}\">{}</a>", html(url), html(title))
 }
 
+fn tab(url: &str, title: &str, current: bool) -> String {
+    if current {
+        format!("<a href=\"{}\" aria-current=\"page\">{}</a>", html(url), html(title))
+    } else {
+        link(url, title)
+    }
+}
+
+fn project_index(projects: &[Value]) -> String {
+    let mut out = String::from("<h1>Projects</h1>");
+    if projects.is_empty() {
+        out.push_str("<p>Add a repository by path or browse for one to launch your first agent.</p>");
+    } else {
+        out.push_str("<div class=\"repositories\">");
+        for project in projects {
+            let path = text(project, "path");
+            let _ = write!(
+                out,
+                "<a href=\"{}\"><strong>{}</strong><code>{}</code></a>",
+                html(&page_url([("project", path)])),
+                html(text(project, "name")),
+                html(path)
+            );
+        }
+        out.push_str("</div>");
+    }
+    out.push_str(&link("/?view=repositories", "Find repositories"));
+    out
+}
+
 fn hidden(name: &str, value: &str) -> String {
     format!(
         "<input type=\"hidden\" name=\"{name}\" value=\"{}\">",
@@ -410,7 +440,7 @@ impl Daemon {
             }
             _ => match projects.iter().find(|p| text(p, "path") == project) {
                 Some(item) => (text(item, "name").into(), self.project_page(item, view).await?),
-                None => ("Projects".into(), "<h1>Projects</h1><p>Select a repository or add a project to start an agent.</p>".into()),
+                None => ("Projects".into(), project_index(&projects)),
             },
         };
         Ok(page(200, &title, &nav, &content))
@@ -447,8 +477,8 @@ impl Daemon {
             "<h1>{}</h1><p><code>{}</code></p><nav>{} {} {}</nav>",
             html(text(item, "name")),
             html(project),
-            link(&page_url(project_args), "Project"),
-            link(&page_url(settings_args), "Project settings"),
+            tab(&page_url(project_args), "Project", view != "project-settings"),
+            tab(&page_url(settings_args), "Project settings", view == "project-settings"),
             link(&page_url([("project", project), ("view", view)]), "Refresh")
         );
         let agent = agent_options(text(item, "agent"), true);
@@ -499,24 +529,25 @@ impl Daemon {
                 "",
             );
             let _ = write!(out, "<section class=\"panel\"><h2>Launch agent</h2>{}</section>\
-                <section class=\"panel\"><h2>New issue</h2>{}</section>",
+                <details class=\"panel composer\"><summary>New issue</summary>{}</details>",
                 form("launch", &project_args, &format!("<label>Agent {}</label><label>Base branch {base}</label>\
                     <label>Sandbox name <input name=\"name\" placeholder=\"Automatic\"></label>\
                     <label><input type=\"checkbox\" name=\"offline\" value=\"yes\"> Offline</label>", agent_options("codex", false)), "Launch"),
                 form("add-issue", &project_args, &format!("<label>Description <textarea name=\"text\" maxlength=\"20000\" required></textarea></label>\
                     <label>Agent {agent}</label><label>Review {delivery}</label>"), "Queue issue"));
         }
+        let mut backlog = self.backlog.list();
+        backlog.retain(|issue| text(issue, "project") == project);
         let _ = write!(
             out,
-            "<h2>Queue{}</h2>",
-            if item["paused"] == true {
-                " (paused)"
-            } else {
-                ""
-            }
+            "<h2>Queue <span class=\"count\">{}</span>{}</h2>",
+            backlog.len(),
+            if item["paused"] == true { " (paused)" } else { "" }
         );
-        let backlog = self.backlog.list();
-        for issue in backlog.iter().filter(|i| text(i, "project") == project) {
+        if backlog.is_empty() {
+            out.push_str("<p class=\"empty\">No issues queued.</p>");
+        }
+        for issue in &backlog {
             let args = [("project", project), ("issue", text(issue, "id"))];
             let _ = write!(out, "<details class=\"panel\"><summary>{}</summary><p>{}</p>{}{}</details>",
                 html(text(issue, "text").lines().next().unwrap_or("Issue")), html(text(issue, "blocked")),
@@ -525,13 +556,17 @@ impl Daemon {
                     agent_options(text(issue, "agent"), true), delivery_options(text(issue, "delivery"))), "Save issue"),
                 confirm("Delete issue", &form("delete-issue", &args, "", "Delete issue")));
         }
-        out.push_str("<h2>Sandboxes</h2>");
-        for meta in self
-            .sandboxes
-            .saved_sandboxes()
-            .into_iter()
-            .filter(|m| m.project.as_deref() == Some(project))
-        {
+        let mut sandboxes = self.sandboxes.saved_sandboxes();
+        sandboxes.retain(|m| m.project.as_deref() == Some(project));
+        let _ = write!(
+            out,
+            "<h2>Sandboxes <span class=\"count\">{}</span></h2>",
+            sandboxes.len()
+        );
+        if sandboxes.is_empty() {
+            out.push_str("<p class=\"empty\">No sandboxes yet.</p>");
+        }
+        for meta in sandboxes {
             let label = meta.label.as_deref().unwrap_or(&meta.name);
             let item = self.summary(&meta.name).await?;
             let status = item["state"]
@@ -539,13 +574,17 @@ impl Daemon {
                 .unwrap_or_else(|| text(&item, "status"));
             let _ = write!(
                 out,
-                "<div class=\"row\">{} <span>{} · {}</span></div>",
+                "<div class=\"row sandbox\">{} <span>{}</span><span class=\"status\">{}</span>{}</div>",
                 link(
                     &page_url([("project", project), ("sandbox", &meta.name)]),
                     label
                 ),
                 html(&meta.agent),
-                html(status)
+                html(status),
+                link(
+                    &page_url([("project", project), ("sandbox", &meta.name), ("view", "review")]),
+                    "Review"
+                )
             );
         }
         Ok(out)
@@ -557,7 +596,7 @@ impl Daemon {
         let args = [("project", project), ("sandbox", name), ("view", view)];
         let url = |view| page_url([("project", project), ("sandbox", name), ("view", view)]);
         let mut out = format!(
-            "<h1>{}</h1><p>{} · {}</p><nav>{} {} {} {} {} {}</nav>",
+            "<h1>{}</h1><p>{} <span class=\"status\">{}</span></p><nav>{} {} {} {} {} {}</nav>",
             html(text(item, "label")),
             html(text(item, "agent")),
             html(
@@ -566,11 +605,11 @@ impl Daemon {
                     .unwrap_or_else(|| text(item, "status"))
             ),
             link(&page_url([("project", project)]), "Project"),
-            link(&url(""), "Terminal"),
-            link(&url("review"), "Review"),
-            link(&url("network"), "Network"),
-            link(&url("activity"), "Activity"),
-            link(&url(view), "Refresh")
+            tab(&url(""), "Terminal", view == ""),
+            tab(&url("review"), "Review", view == "review"),
+            tab(&url("network"), "Network", view == "network"),
+            tab(&url("activity"), "Activity", view == "activity"),
+            link(&page_url([("project", project), ("sandbox", name), ("view", view), ("branch", branch)]), "Refresh")
         );
         if let Some(error) = item["error"].as_str() {
             let _ = write!(out, "<p role=\"alert\">{}</p>", html(error));
@@ -646,22 +685,26 @@ impl Daemon {
                             form("send-back", &args, "<label>Feedback <textarea name=\"text\" maxlength=\"20000\" required></textarea></label>", "Send back"));
                     }
                 }
+                out.push_str("<h2>Published branches</h2>");
                 if branches.is_empty() {
                     out.push_str("<p>No published branches yet.</p>");
+                } else {
+                    out.push_str("<p>Select a branch to inspect its changes or merge it into the project.</p>");
                 }
                 for b in branches {
                     let name = text(b, "branch");
                     let _ = write!(
                         out,
-                        "<p>{}</p>",
-                        link(
+                        "<div class=\"branch\">{}</div>",
+                        tab(
                             &page_url([
                                 ("project", project),
                                 ("sandbox", text(item, "name")),
                                 ("view", "review"),
                                 ("branch", name)
                             ]),
-                            name
+                            name,
+                            branch == name
                         )
                     );
                 }
