@@ -489,17 +489,31 @@ impl Daemon {
             ),
             "kill" => (format!("{session}/kill"), json!({})),
             "open-terminal" => {
-                self.session_entry(get("session"))?;
+                let id = get("session");
+                let (name, _, _) = self.session_entry(id)?;
+                let title = if name == LOGIN_NAME {
+                    "gbx · Sign in".to_string()
+                } else if let Ok(meta) = self.sandboxes.load(&name) {
+                    let label = meta.label.as_deref().unwrap_or(&name);
+                    match meta.project.as_deref() {
+                        Some(project) => format!("gbx · {} · {label}", basename(project)),
+                        None => format!("gbx · {label}"),
+                    }
+                } else {
+                    format!("gbx · {name}")
+                };
                 let mut child = std::process::Command::new(config::TOOLS.terminal)
                     .args([
                         "-T",
-                        "gbx terminal",
+                        &title,
+                        "-o",
+                        "window.dynamic_title=false",
                         "-o",
                         r#"terminal.osc52="Disabled""#,
                         "-e",
                     ])
                     .arg(std::env::current_exe()?)
-                    .args(["terminal", get("session")])
+                    .args(["terminal", id])
                     .env("GBX_HOME", self.state.canonicalize()?)
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
