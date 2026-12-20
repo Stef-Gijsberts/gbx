@@ -1,4 +1,4 @@
-// Show the artifact an issue's agent presented.  The agent writes files to
+// Show the artifact an agent presented.  The agent writes files to
 // ~/artifact in its sandbox; this serves them, read-only, on a localhost port
 // of their own.  That is another origin than the UI, and every response is
 // sandboxed (no same-origin access), so what a page runs cannot reach gbx or

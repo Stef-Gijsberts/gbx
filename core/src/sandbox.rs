@@ -44,11 +44,9 @@ use crate::gitremote;
 use crate::proxy::{Proxy, ProxyHandle, ProxyOptions, Remote};
 use crate::pty::{clamp, Session, Spec};
 use crate::store::load_secrets;
-use crate::util::{mkdir_p, now_iso, now_ms, pretty_json, which, write_atomic};
+use crate::util::{mkdir_p, now_iso, pretty_json, which, write_atomic};
 
 const READY: &str = "gbx-ready";
-/// A session that prints nothing for this long has finished its turn.
-pub const IDLE_AFTER: u64 = 20_000;
 pub const PROJECT_MANIFESTS: &[&str] = &["manifest.scm", "guix.scm"];
 pub const LOGIN_NAME: &str = ".login";
 
@@ -225,17 +223,10 @@ pub struct Meta {
     pub channels: Option<String>,
     #[serde(default)]
     pub login: Option<String>,
-    // Issues used to be called tasks.
-    #[serde(default, alias = "task", skip_serializing_if = "Option::is_none")]
-    pub issue: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub merged: Option<Value>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -540,18 +531,13 @@ pub struct Runtime {
     proxy: Option<ProxyHandle>,
     starting: Option<watch::Receiver<Option<Result<()>>>>,
     pushes: Option<Vec<Value>>,
-    /// Why an automatic merge did not happen.
-    pub note: Option<String>,
-    pub was_idle: bool,
-    pub delivery_key: Option<String>,
 }
 
 impl Default for Runtime {
     fn default() -> Self {
         Runtime {
             status: "stopped", error: None, suggest_standard_packages: false, sessions: Vec::new(), holds: 0,
-            pid: None, child: None, exited: None, proxy: None, starting: None, pushes: None, note: None,
-            was_idle: false, delivery_key: None,
+            pid: None, child: None, exited: None, proxy: None, starting: None, pushes: None,
         }
     }
 }
@@ -568,8 +554,6 @@ pub struct CreateOptions {
     pub agent: String,
     pub project: String,
     pub name: Option<String>,
-    pub issue: Option<String>,
-    pub delivery: Option<String>,
     pub branch: Option<String>,
     pub base_branch: Option<String>,
     pub default_base: bool,
@@ -595,7 +579,6 @@ impl CreateOptions {
 pub struct SessionOptions {
     pub command: Option<Vec<String>>,
     pub args: Vec<String>,
-    pub issue: Option<String>,
     pub workdir: Option<String>,
     pub env: Vec<String>,
     pub cols: Option<Value>,
@@ -679,11 +662,7 @@ impl Sandboxes {
             return Err(Error::new(404, format!("no such sandbox: {name}")));
         }
         let text = fs::read_to_string(self.paths(name).meta)?;
-        let mut meta: Meta = serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))?;
-        // 'review' used to mean reading the code.
-        if meta.issue.is_some() && meta.delivery.as_deref() == Some("review") {
-            meta.delivery = Some("code".into());
-        }
+        let meta: Meta = serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))?;
         Ok(meta)
     }
 
@@ -780,10 +759,7 @@ impl Sandboxes {
 
     /// Create a sandbox for AGENT on the git repository of PROJECT.
     pub async fn create(&self, options: CreateOptions) -> Result<Meta> {
-        let agent = config::agent(&options.agent).ok_or_else(|| format!("unknown agent: {}", options.agent))?;
-        if options.issue.is_some() && agent.issue.is_none() {
-            return Err(format!("{} can't be given an issue; start it and type the issue in its session", options.agent).into());
-        }
+        config::agent(&options.agent).ok_or_else(|| format!("unknown agent: {}", options.agent))?;
         let repo = gitremote::repo_info(&options.project).await?;
         if self.removing_projects.lock().unwrap().contains(&repo.top) {
             return Err("This project is being removed.".into());
@@ -875,9 +851,8 @@ impl Sandboxes {
                 mountpoint: repo.top.clone(), branch: cloned.branch, base_branch: cloned.base_branch, created: now_iso(),
                 env: o.env.clone(), mounts, launch_id: o.launch_id.clone(), network: o.network, inspect: o.inspect,
                 auto_manifest: o.auto_manifest && o.manifest.is_none(), manifest: o.manifest.clone(), packages: o.packages.clone(),
-                channels, login: None, issue: o.issue.clone(),
-                delivery: o.issue.as_ref().map(|_| o.delivery.clone().unwrap_or_else(|| "review".into())),
-                label: None, original_label: None, merged: None, extra: Map::new(),
+                channels, login: None,
+                label: None, original_label: None, extra: Map::new(),
             };
             let label = Self::default_label(&meta, &self.saved_sandboxes());
             meta.label = Some(label.clone());
@@ -908,8 +883,8 @@ impl Sandboxes {
             name: LOGIN_NAME.into(), agent: if login.helper { "shell".into() } else { login.agent.into() }, project: None,
             git_dir: None, mountpoint: p.work.to_string_lossy().into_owned(), branch: None, base_branch: None, created: now_iso(),
             env: vec![], mounts: vec![], launch_id: None, network: true, inspect: false, manifest: None, auto_manifest: false,
-            packages: vec![], channels: None, login: Some(service.into()), issue: None, delivery: None, label: None,
-            original_label: None, merged: None, extra: Map::new(),
+            packages: vec![], channels: None, login: Some(service.into()), label: None,
+            original_label: None, extra: Map::new(),
         };
         self.save(&meta)?;
         Ok(meta)
@@ -1164,10 +1139,9 @@ impl Sandboxes {
         if meta.agent == "codex" && meta.login.is_none() {
             seed_codex(&self.state, &p.home);
         }
-        let command = match (o.command, &o.issue) {
-            (Some(c), _) => c,
-            (None, Some(issue)) => config::issue_command(&meta.agent, issue)?,
-            (None, None) => match login {
+        let command = match o.command {
+            Some(c) => c,
+            None => match login {
                 Some(l) if l.helper => vec![HELPER_INSIDE.into(), "signin".into(), l.service.into()],
                 Some(l) => config::agent_command(&meta.agent, &l.args.iter().map(|s| s.to_string()).collect::<Vec<_>>())?,
                 None => config::agent_command(&meta.agent, &o.args)?,
@@ -1359,73 +1333,6 @@ impl Sandboxes {
         result.map(|_| true)
     }
 
-    /// Give an agent of NAME your feedback: typed into its session if one is
-    /// open, else it starts again on the feedback.
-    pub async fn send_back(&self, name: &str, text: &str) -> Result<Arc<Session>> {
-        let mut meta = self.load(name)?;
-        let live = self.peek_rt(name, |r| r.sessions.iter().filter(|s| s.running()).last().cloned()).flatten();
-        if meta.merged.is_some() {
-            meta.merged = None;
-            self.save(&meta)?;
-        }
-        audit(&self.state, "send-back", json!({ "sandbox": name }));
-        if let Some(live) = live {
-            live.touch();
-            live.write(format!("\x1b[200~{text}\x1b[201~\r").as_bytes());
-            self.change(name);
-            return Ok(live);
-        }
-        self.session(name, SessionOptions { issue: Some(format!("Continue the previous issue. Feedback on your work:\n{text}")),
-                                            ..Default::default() }).await
-    }
-
-    /// How many issues of PROJECT an agent is busy with.
-    pub fn working(&self, project: &str) -> usize {
-        let mut n = 0;
-        for name in self.names() {
-            let Ok(meta) = self.load(&name) else { continue };
-            if meta.issue.is_none() || meta.project.as_deref() != Some(project) {
-                continue;
-            }
-            let Some((starting, active)) = self.peek_rt(&name, |r| (r.status == "starting", !r.sessions.is_empty())) else { continue };
-            if starting || (active && !self.idle(&name)) {
-                n += 1;
-            }
-        }
-        n
-    }
-
-    /// Whether a session of NAME is running and has been quiet for a while:
-    /// the agent has finished its turn and waits for you.
-    pub fn idle(&self, name: &str) -> bool {
-        let now = now_ms();
-        self.peek_rt(name, |r| !r.sessions.is_empty() && r.sessions.iter().all(|s| now.saturating_sub(s.last_output()) >= IDLE_AFTER))
-            .unwrap_or(false)
-    }
-
-    /// Where an issue stands: working, waiting (for you), review (it has
-    /// changes for you), merging, merged, failed or stopped.
-    fn issue_state(&self, name: &str, meta: &Meta, branches: &[Value]) -> &'static str {
-        let (exists, active, failed, note) = self.peek_rt(name, |r| (true, !r.sessions.is_empty(), r.status == "failed", r.note.is_some()))
-            .unwrap_or((false, false, false, false));
-        let done = !active || self.idle(name);
-        let automatic = meta.delivery.as_deref() == Some("merge");
-        let pending = branches.iter().any(|b| b["ahead"].as_u64().unwrap_or(0) > 0 && b["branch"] != "wip");
-        if exists && failed {
-            return "failed";
-        }
-        if pending && (automatic || done) {
-            return if automatic && !note { "merging" } else { "review" };
-        }
-        if meta.merged.is_some() && !pending {
-            return "merged";
-        }
-        if active {
-            return if done { "waiting" } else { "working" };
-        }
-        "stopped"
-    }
-
     pub async fn summary(&self, name: &str) -> Result<Value> {
         let meta = self.load(name)?;
         let mut branches = Vec::new();
@@ -1434,9 +1341,9 @@ impl Sandboxes {
             base_tip = gitremote::base_tip(project, meta.base_branch.as_deref()).await;
             branches = gitremote::branches(project, name, base_tip.as_deref()).await.unwrap_or_default();
         }
-        let (error, suggest, sessions, note) = self.peek_rt(name, |r| {
-            (r.error.clone(), r.suggest_standard_packages, r.sessions.iter().map(|s| s.summary()).collect::<Vec<_>>(), r.note.clone())
-        }).unwrap_or((None, false, Vec::new(), None));
+        let (error, suggest, sessions) = self.peek_rt(name, |r| {
+            (r.error.clone(), r.suggest_standard_packages, r.sessions.iter().map(|s| s.summary()).collect::<Vec<_>>())
+        }).unwrap_or((None, false, Vec::new()));
         let mut s = json!({
             "name": name, "label": meta.label.clone().unwrap_or_else(|| name.to_string()), "agent": meta.agent,
             "project": meta.project, "branch": meta.branch, "baseBranch": meta.base_branch, "baseTip": base_tip,
@@ -1457,12 +1364,6 @@ impl Sandboxes {
             o.insert("suggestStandardPackages".into(), json!(true));
         }
         o.insert("sessions".into(), json!(sessions));
-        if let Some(issue) = &meta.issue {
-            o.insert("issue".into(), json!(issue));
-            o.insert("delivery".into(), json!(meta.delivery));
-            o.insert("state".into(), json!(self.issue_state(name, &meta, &branches)));
-            o.insert("note".into(), json!(note));
-        }
         o.insert("branches".into(), Value::Array(branches));
         o.insert("loggedIn".into(), json!(logged_in(&self.state, &meta.agent, &meta.env)));
         Ok(s)
@@ -1517,9 +1418,8 @@ mod tests {
     fn legacy_meta_loads() {
         let m: Meta = serde_json::from_value(json!({ "name": "a", "agent": "claude", "task": "do it", "delivery": "review",
                                                      "custom": 1 })).unwrap();
-        assert_eq!(m.issue.as_deref(), Some("do it"));
         let v = serde_json::to_value(&m).unwrap();
-        assert_eq!(v["issue"], "do it");
+        assert_eq!(v["task"], "do it");
         assert_eq!(v["custom"], 1);
         assert!(m.network);
     }

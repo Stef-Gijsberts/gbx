@@ -159,7 +159,7 @@ If the commit or push fails and you cannot fix it, report the failure.
 fn instructions_text() -> String {
     format!("{HEADING}
 
-When you make changes for an issue, finish the work and run your checks.
+When you make changes, finish the work and run your checks.
 Stage only changes you intend to submit and commit them. Run git push origin
 once, when your work is complete, before you report back. gbx configures origin
 to publish to your sandbox's branches for merging or review.
@@ -195,8 +195,11 @@ fn instructions(agent: &str) -> io::Result<()> {
         Err(e) => return Err(e),
     };
     let (previous, text) = (previous_instructions(), instructions_text());
+    let prior = text.replace("When you make changes,", "When you make changes for an issue,");
     let updated = if existing.contains(&previous) {
         existing.replacen(&previous, &text, 1)
+    } else if existing.contains(&prior) {
+        existing.replacen(&prior, &text, 1)
     } else if !existing.lines().any(|l| l.trim_end_matches('\r') == HEADING) {
         if existing.is_empty() { text } else { format!("{text}\n{existing}") }
     } else {

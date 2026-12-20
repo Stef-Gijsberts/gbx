@@ -29,13 +29,10 @@ use tokio::sync::{broadcast, mpsc, watch, Notify};
 
 use crate::artifact::Artifacts;
 use crate::audit::{audit, audit_file};
-use crate::backlog::{project_settings, Backlog};
 use crate::commands::add_rules;
 use crate::config::{self, AGENTS, LOGINS, VERSION};
-use crate::delivery::Delivery;
 use crate::error::{Error, Result};
 use crate::gitremote;
-use crate::issues;
 use crate::pty;
 use crate::sandbox::{CreateOptions, Event, Launcher, Sandboxes, SessionOptions, LOGIN_NAME, PROJECT_MANIFESTS};
 use crate::services::{self, PRESET_NAMES, SERVICES};
@@ -134,9 +131,8 @@ pub struct Inner {
     token: String,
     port: Mutex<Ui>,
     pub sandboxes: Sandboxes,
-    delivery: Arc<Delivery>,
+    merge_lock: tokio::sync::Mutex<()>,
     artifacts: Arc<Artifacts>,
-    backlog: Arc<Backlog>,
     changes: broadcast::Sender<()>,
     last_activity: AtomicU64,
     streams: AtomicUsize,
@@ -177,28 +173,11 @@ impl Daemon {
         let sandboxes = Sandboxes::new(&state, launcher);
         sandboxes.set_ui_port(port);
         let (changes, _) = broadcast::channel(64);
-        let delivery = Delivery::new(sandboxes.clone());
         let artifacts = Arc::new(Artifacts::new(sandboxes.clone()));
-        let daemon = Arc::new_cyclic(|weak: &std::sync::Weak<Inner>| {
-            let w = weak.clone();
-            let start: crate::backlog::Start = Arc::new(move |item: Value| {
-                let w = w.clone();
-                Box::pin(async move {
-                    match w.upgrade() {
-                        Some(d) => Daemon(d).start_issue(item).await,
-                        None => Err("gbxd is shutting down".into()),
-                    }
-                })
-            });
-            let c = changes.clone();
-            let backlog = Backlog::new(sandboxes.clone(), start, Arc::new(move || {
-                let _ = c.send(());
-            }));
-            Inner {
-                socket: state.join("gbxd.sock"), state: state.clone(), token, port: Mutex::new(Ui { port }), sandboxes, delivery,
-                artifacts, backlog, changes, last_activity: AtomicU64::new(now_ms()), streams: AtomicUsize::new(0),
-                closing: AtomicBool::new(false), closed: watch::channel(false).0, done: Notify::new(), tasks: Mutex::new(Vec::new()),
-            }
+        let daemon = Arc::new(Inner {
+            socket: state.join("gbxd.sock"), state: state.clone(), token, port: Mutex::new(Ui { port }), sandboxes, merge_lock: tokio::sync::Mutex::new(()),
+            artifacts, changes, last_activity: AtomicU64::new(now_ms()), streams: AtomicUsize::new(0),
+            closing: AtomicBool::new(false), closed: watch::channel(false).0, done: Notify::new(), tasks: Mutex::new(Vec::new()),
         });
         Daemon(daemon)
     }
@@ -322,8 +301,6 @@ impl Daemon {
             let _ = rx.wait_for(|c| *c).await;
             return;
         }
-        self.delivery.close();
-        self.backlog.close();
         self.artifacts.close();
         for name in self.sandboxes.runtime_names() {
             self.sandboxes.stop(&name).await;
@@ -472,7 +449,7 @@ impl Daemon {
             parts.push(String::from_utf8(decoded).map_err(|_| fail(400, "bad URL"))?);
         }
         // /sandboxes/NAME/... and /sessions/ID/...: the second part is a parameter.
-        let param = ["sandboxes", "sessions", "backlog"].contains(&parts[0].as_str());
+        let param = ["sandboxes", "sessions"].contains(&parts[0].as_str());
         let route = format!("{} /{}", method, parts.iter().enumerate()
             .map(|(i, p)| if param && i == 1 { ":" } else { p.as_str() }).collect::<Vec<_>>().join("/"));
         if self.closing.load(Ordering::SeqCst) && method != Method::GET {
@@ -492,7 +469,6 @@ impl Daemon {
                 }
                 info["ui"] = if trusted { json!(self.ui_url("")) } else { Value::Null };
                 info["agents"] = json!(AGENTS.iter().map(|a| a.name).collect::<Vec<_>>());
-                info["issues"] = json!(AGENTS.iter().filter(|a| a.issue.is_some()).map(|a| a.name).collect::<Vec<_>>());
                 let mut logins = Map::new();
                 for l in LOGINS {
                     logins.insert(l.service.into(), json!({ "label": l.label, "hint": l.hint, "agent": l.agent, "secrets": l.secrets,
@@ -593,84 +569,8 @@ impl Daemon {
                     workdir: Some(text_of(&body["workdir"])).filter(|w| trusted && !w.is_empty()),
                     env: strings(&body["env"]),
                     cols: body.get("cols").cloned(), rows: body.get("rows").cloned(),
-                    issue: None,
                 }).await?;
                 send(201, &s.summary())
-            }
-            "GET /backlog" => send(200, &json!(self.backlog.list())),
-            "POST /backlog" => {
-                let projects = self.projects();
-                let project = projects.iter().find(|p| p["path"] == body["project"]);
-                let Some(project) = project.filter(|p| p["missing"] != true) else { return Err(fail(404, "No such project.")) };
-                let text = body["text"].as_str().map(str::trim).unwrap_or("");
-                if text.is_empty() || text.encode_utf16().count() > 20000 {
-                    return Err(fail(400, "Describe the issue."));
-                }
-                let item = self.backlog.add(project["path"].as_str().unwrap(), text, Some(text_of(&body["delivery"]).as_str()),
-                                            body["agent"].as_str())?;
-                self.notify();
-                send(201, &item)
-            }
-            "POST /backlog/:" => {
-                let patch = json!({ "text": body["text"], "delivery": body["delivery"], "agent": body["agent"] });
-                let Some(item) = self.backlog.update(&p1, &patch)? else { return Err(fail(404, "No such issue.")) };
-                self.notify();
-                send(200, &item)
-            }
-            "DELETE /backlog/:" => {
-                if !self.backlog.remove(&p1)? {
-                    return Err(fail(404, "No such issue."));
-                }
-                self.notify();
-                ok()
-            }
-            "POST /sandboxes/:/accept" => {
-                if self.sandbox(&p1)?.issue.is_none() {
-                    return Err(fail(400, "Only issues can be accepted."));
-                }
-                let result = self.delivery.land(&p1, body["force"] == true).await?;
-                self.notify();
-                send(if result["ok"] == true { 200 } else { 409 }, &result)
-            }
-            "POST /sandboxes/:/send-back" => {
-                let meta = self.sandbox(&p1)?;
-                if meta.issue.is_none() {
-                    return Err(fail(400, "Only issues can be sent back."));
-                }
-                let text = body["text"].as_str().map(str::trim).unwrap_or("");
-                if text.is_empty() || text.encode_utf16().count() > 20000 {
-                    return Err(fail(400, "Write what should change."));
-                }
-                sb.send_back(&p1, &issues::feedback(text, meta.delivery.as_deref())).await?;
-                ok()
-            }
-            "POST /projects/settings" => {
-                let projects = self.projects();
-                let Some(project) = projects.iter().find(|p| p["path"] == body["path"]) else { return Err(fail(404, "No such project.")) };
-                let delivery = body["delivery"].as_str().unwrap_or("");
-                if !issues::DELIVERIES.contains(&delivery) {
-                    return Err(fail(400, "Choose how to review issues."));
-                }
-                let agent = body["agent"].as_str().unwrap_or("");
-                if !config::agent(agent).is_some_and(|a| a.issue.is_some()) {
-                    return Err(fail(400, "Choose an agent that can take issues."));
-                }
-                let parallel = match &body["parallel"] {
-                    Value::Number(n) => n.as_f64(),
-                    Value::String(s) => Some(if s.trim().is_empty() { 0.0 } else { s.trim().parse::<f64>().unwrap_or(f64::NAN) }),
-                    Value::Bool(b) => Some(*b as u8 as f64),
-                    Value::Null => Some(0.0),
-                    _ => None,
-                }.filter(|p| p.fract() == 0.0 && (1.0..=8.0).contains(p));
-                let Some(parallel) = parallel else { return Err(fail(400, "Agents at a time: 1 to 8.")) };
-                let mut all = load_project_settings(state);
-                let path = project["path"].as_str().unwrap().to_string();
-                let settings = json!({ "delivery": delivery, "agent": agent, "parallel": parallel as i64, "paused": body["paused"] == true });
-                all.insert(path, settings.clone());
-                save_project_settings(state, &all)?;
-                self.backlog.kick();
-                self.notify();
-                send(200, &settings)
             }
             "GET /sandboxes/:/diff" => {
                 let meta = self.sandbox(&p1)?;
@@ -678,8 +578,13 @@ impl Daemon {
                 send(200, &gitremote::diff(meta.project.as_deref().unwrap_or(""), &p1, &branch, meta.base_branch.as_deref(), None).await?)
             }
             "POST /sandboxes/:/merge" => {
-                self.sandbox(&p1)?;
-                let result = self.delivery.land_branch(&p1, &text_of(&body["branch"])).await?;
+                let _guard = self.merge_lock.lock().await;
+                let meta = self.sandbox(&p1)?;
+                let branch = text_of(&body["branch"]);
+                let result = gitremote::merge(meta.project.as_deref().unwrap_or(""), &p1, &branch, meta.base_branch.as_deref(), None).await?;
+                if result["ok"] == true {
+                    audit(state, "merge", json!({ "sandbox": p1, "branch": branch }));
+                }
                 self.notify();
                 send(if result["ok"] == true { 200 } else { 409 }, &result)
             }
@@ -764,15 +669,6 @@ impl Daemon {
                 if body["deleteSandboxes"] == true {
                     if !sb.remove_project(&project).await? {
                         return Err(fail(409, "This project is being removed."));
-                    }
-                    for item in self.backlog.items() {
-                        if item["project"] == project.as_str() {
-                            self.backlog.remove(item["id"].as_str().unwrap_or(""))?;
-                        }
-                    }
-                    let mut settings = load_project_settings(state);
-                    if settings.remove(&project).is_some() {
-                        save_project_settings(state, &settings)?;
                     }
                     let mut environments = load_project_environments(state);
                     if environments.remove(&project).is_some() {
@@ -1012,27 +908,8 @@ impl Daemon {
     /// A sandbox summary, with the artifact its agent presented.
     async fn summary(&self, name: &str) -> Result<Value> {
         let mut summary = self.sandboxes.summary(name).await?;
-        if summary.get("issue").is_some() {
-            summary["artifact"] = self.artifacts.info(name).await.unwrap_or(Value::Null);
-        }
+        summary["artifact"] = self.artifacts.info(name).await.unwrap_or(Value::Null);
         Ok(summary)
-    }
-
-    /// An agent picks up an issue of the backlog: its sandbox, and the agent on it.
-    async fn start_issue(&self, item: Value) -> Result<()> {
-        let mut o = CreateOptions::new(item["agent"].as_str().unwrap_or(""), item["project"].as_str().unwrap_or(""));
-        let text = item["text"].as_str().unwrap_or("").to_string();
-        o.issue = Some(text.clone());
-        o.delivery = item["delivery"].as_str().map(str::to_string);
-        o.default_base = true;
-        o.project_environments = load_project_environments(&self.state);
-        let meta = self.sandboxes.create(o).await?;
-        let sb = self.sandboxes.clone();
-        let issue = issues::prompt(&text, item["delivery"].as_str());
-        tokio::spawn(async move {
-            let _ = sb.session(&meta.name, SessionOptions { issue: Some(issue), ..Default::default() }).await;
-        });
-        Ok(())
     }
 
     fn projects(&self) -> Vec<Value> {
@@ -1050,9 +927,6 @@ impl Daemon {
             let mut v = json!({ "path": p, "name": basename(&p), "sandboxes": used.get(&p).copied().unwrap_or(0),
                                 "missing": !Path::new(&p).exists(), "saved": saved.contains(&p),
                                 "environment": environments.get(&p).cloned().unwrap_or(json!("automatic")) });
-            if let Value::Object(s) = project_settings(&self.state, &p) {
-                v.as_object_mut().unwrap().extend(s);
-            }
             v["manifests"] = json!(PROJECT_MANIFESTS.iter().filter(|f| Path::new(&p).join(f).is_file()).collect::<Vec<_>>());
             v
         }).collect()

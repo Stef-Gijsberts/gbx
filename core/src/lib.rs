@@ -4,18 +4,15 @@
 
 pub mod artifact;
 pub mod audit;
-pub mod backlog;
 pub mod certs;
 pub mod client;
 pub mod codex;
 pub mod commands;
 pub mod config;
 pub mod daemon;
-pub mod delivery;
 pub mod error;
 pub mod gitremote;
 pub mod headers;
-pub mod issues;
 pub mod policy;
 pub mod proxy;
 pub mod pty;

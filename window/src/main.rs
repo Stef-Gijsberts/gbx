@@ -229,7 +229,7 @@ impl Target {
     fn destination(&self, view: &str) -> Url {
         let mut url = self.url.clone();
         url.query_pairs_mut().append_pair("project", &self.project);
-        if !matches!(view, "issue" | "launch") {
+        if view != "launch" {
             if let Some(name) = &self.sandbox {
                 url.query_pairs_mut().append_pair("sandbox", name);
             }
@@ -259,7 +259,6 @@ fn shortcut(view: &WebView, event: &gdk::EventKey) -> glib::Propagation {
     };
     let page = match key {
         keys::n => "launch",
-        keys::i => "issue",
         keys::r if target.sandbox.is_some() => "review",
         keys::t if target.sandbox.is_some() => "",
         _ => return Proceed,
@@ -454,7 +453,7 @@ mod tests {
         let review = format!("{sandbox}&view=review&branch=main");
         assert!(Target::parse(&review, 4173, true).is_none());
         let target = Target::parse(&review, 4173, false).unwrap();
-        assert_eq!(target.destination("issue").as_str(), format!("{project}&view=issue"));
+        assert_eq!(target.destination("launch").as_str(), format!("{project}&view=launch"));
         assert_eq!(target.destination("").as_str(), sandbox);
     }
 

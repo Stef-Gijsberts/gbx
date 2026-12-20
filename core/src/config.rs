@@ -110,29 +110,24 @@ pub fn home_dir() -> String {
 }
 
 /// An agent.  COMMAND is what runs; PACKAGE the variable in gbx-agents.scm
-/// (none: none); ARGS the default arguments; ISSUE, the arguments that
-/// start it, interactively, on an issue (agents without them can't be given
-/// an issue when started).  The sandbox is the boundary, so agents run
+/// (none: none); ARGS the default arguments.
+/// The sandbox is the boundary, so agents run
 /// without their own permission prompts.
 pub struct Agent {
     pub name: &'static str,
     pub command: &'static str,
     pub package: Option<&'static str>,
     pub args: &'static [&'static str],
-    pub issue: Option<fn(&str) -> Vec<String>>,
 }
 
 pub static AGENTS: &[Agent] = &[
-    Agent { name: "claude", command: "claude", package: Some("claude-code"), args: &["--dangerously-skip-permissions"],
-            issue: Some(|t| vec![t.to_string()]) },
+    Agent { name: "claude", command: "claude", package: Some("claude-code"), args: &["--dangerously-skip-permissions"] },
     Agent { name: "codex", command: "codex", package: Some("codex"),
-            args: &["--dangerously-bypass-approvals-and-sandbox", "-c", "tui.mouse_scroll_speed=3.0"],
-            issue: Some(|t| vec![t.to_string()]) },
-    Agent { name: "gemini", command: "gemini", package: Some("gemini-cli"), args: &["--yolo"],
-            issue: Some(|t| vec!["-i".to_string(), t.to_string()]) },
-    Agent { name: "opencode", command: "opencode", package: Some("opencode"), args: &[], issue: None },
-    Agent { name: "mistral-vibe", command: "vibe", package: Some("mistral-vibe"), args: &["--agent", "auto-approve"], issue: None },
-    Agent { name: "shell", command: "bash", package: None, args: &["-l"], issue: None },
+            args: &["--dangerously-bypass-approvals-and-sandbox", "-c", "tui.mouse_scroll_speed=3.0"] },
+    Agent { name: "gemini", command: "gemini", package: Some("gemini-cli"), args: &["--yolo"] },
+    Agent { name: "opencode", command: "opencode", package: Some("opencode"), args: &[] },
+    Agent { name: "mistral-vibe", command: "vibe", package: Some("mistral-vibe"), args: &["--agent", "auto-approve"] },
+    Agent { name: "shell", command: "bash", package: None, args: &["-l"] },
 ];
 
 pub fn agent(name: &str) -> Option<&'static Agent> {
@@ -148,16 +143,6 @@ pub fn agent_command(agent: &str, forwarded: &[String]) -> Result<Vec<String>, S
         cmd.extend(a.args.iter().map(|s| s.to_string()));
     }
     cmd.extend(forwarded.iter().cloned());
-    Ok(cmd)
-}
-
-/// AGENT with its default arguments, started on ISSUE.
-pub fn issue_command(agent: &str, issue: &str) -> Result<Vec<String>, String> {
-    let a = self::agent(agent).filter(|a| a.issue.is_some())
-        .ok_or_else(|| format!("{agent} can't be started on an issue; type it in its session"))?;
-    let mut cmd = vec![a.command.to_string()];
-    cmd.extend(a.args.iter().map(|s| s.to_string()));
-    cmd.extend((a.issue.unwrap())(issue));
     Ok(cmd)
 }
 

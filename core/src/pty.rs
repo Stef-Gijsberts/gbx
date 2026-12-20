@@ -43,7 +43,6 @@ struct State {
     buffer: VecDeque<Bytes>,
     buffered: usize,
     code: Option<i32>,
-    last_output: u64,
     clients: Vec<mpsc::UnboundedSender<Event>>,
     log: Option<File>,
 }
@@ -134,7 +133,7 @@ impl Session {
         let (input, input_rx) = mpsc::unbounded_channel();
         let state = Mutex::new(State {
             cols: spec.cols, rows: spec.rows, buffer: VecDeque::new(), buffered: 0, code: None,
-            last_output: now_ms(), clients: Vec::new(), log,
+            clients: Vec::new(), log,
         });
 
         let mut cmd = std::process::Command::new(spec.argv.first().map(String::as_str).unwrap_or("/bin/sh"));
@@ -171,7 +170,6 @@ impl Session {
 
     fn output(&self, chunk: Bytes) {
         let mut st = self.state.lock().unwrap();
-        st.last_output = now_ms();
         st.buffered += chunk.len();
         st.buffer.push_back(chunk.clone());
         while st.buffered > REPLAY && st.buffer.len() > 1 {
@@ -201,15 +199,6 @@ impl Session {
 
     pub fn code(&self) -> Option<i32> {
         self.state.lock().unwrap().code
-    }
-
-    pub fn last_output(&self) -> u64 {
-        self.state.lock().unwrap().last_output
-    }
-
-    /// Count the session as busy from now on.
-    pub fn touch(&self) {
-        self.state.lock().unwrap().last_output = now_ms();
     }
 
     /// What the session printed lately, for a client that attaches.

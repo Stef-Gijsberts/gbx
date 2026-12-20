@@ -4,8 +4,6 @@
 // to these views. Only a submitted form may change project or sandbox state.
 pub const PROJECT: &[(&str, &str)] = &[
     ("launch", "Create sandbox"),
-    ("issue", "Add issue"),
-    ("queue", "Pause or resume queue"),
     ("project-settings", "Project settings"),
     ("remove-project", "Remove project"),
 ];

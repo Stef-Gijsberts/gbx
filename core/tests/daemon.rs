@@ -241,36 +241,37 @@ async fn a_failed_guix_launch_suggests_standard_packages_only_when_an_automatic_
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn merging_the_last_issue_branch_in_code_marks_the_issue_merged_and_stops_its_sandbox() {
+async fn merging_branches_leaves_the_sandbox_session_running() {
     let t = start().await;
     let project = repo();
     let sb = &t.daemon.sandboxes;
     let mut o = CreateOptions::new("claude", &s(&project));
-    o.name = Some("issue".into());
-    o.issue = Some("add two files".into());
-    o.delivery = Some("code".into());
+    o.name = Some("box".into());
     sb.create(o).await.unwrap();
     let script = [
         "git checkout -qb first && touch first.txt && git add first.txt && git commit -qm first",
         "git checkout -qb second main && touch second.txt && git add second.txt && git commit -qm second",
         "git push -q origin && echo published && read -r line",
     ].join(" && ");
-    let session = sb.session("issue", SessionOptions { command: Some(vec!["sh".into(), "-c".into(), script]), ..Default::default() })
+    let session = sb.session("box", SessionOptions { command: Some(vec!["sh".into(), "-c".into(), script]), ..Default::default() })
         .await.unwrap();
     wait_until(|| String::from_utf8_lossy(&session.replay()).contains("published")).await;
-    let first = t.unix("POST", "/api/sandboxes/issue/merge", Some(json!({ "branch": "first" }))).await;
+    let first = t.unix("POST", "/api/sandboxes/box/merge", Some(json!({ "branch": "first" }))).await;
     assert_eq!(first.status, 200, "{}", first.text);
     assert!(session.running());
-    let pending = t.unix("GET", "/api/sandboxes/issue", None).await.json;
-    assert_ne!(pending["state"], "merged");
+    let artifact = sb.paths("box").home.join("artifact");
+    fs::create_dir_all(&artifact).unwrap();
+    fs::write(artifact.join("index.html"), "preview").unwrap();
+    let pending = t.unix("GET", "/api/sandboxes/box", None).await.json;
+    assert!(pending["artifact"]["url"].is_string());
     let ahead: Vec<&str> = pending["branches"].as_array().unwrap().iter().filter(|b| b["ahead"].as_u64().unwrap() > 0)
         .map(|b| b["branch"].as_str().unwrap()).collect();
     assert_eq!(ahead, ["second"]);
-    let second = t.unix("POST", "/api/sandboxes/issue/merge", Some(json!({ "branch": "second" }))).await;
+    let second = t.unix("POST", "/api/sandboxes/box/merge", Some(json!({ "branch": "second" }))).await;
     assert_eq!(second.status, 200, "{}", second.text);
-    let done = t.unix("GET", "/api/sandboxes/issue", None).await.json;
-    assert_eq!(done["state"], "merged");
-    assert_eq!(done["status"], "stopped");
+    let done = t.unix("GET", "/api/sandboxes/box", None).await.json;
+    assert!(done["branches"].as_array().unwrap().iter().all(|b| b["ahead"] == 0));
+    assert!(session.running());
     t.daemon.close().await;
 }
 
@@ -419,28 +420,11 @@ async fn the_ui_can_log_in_store_and_remove_secrets_and_add_projects() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_backlog_add_edit_remove_and_the_project_settings_that_govern_it() {
+async fn retired_workflow_routes_are_unavailable() {
     let t = start().await;
-    let project = repo();
-    fs::write(t.state.join("projects.json"), json!([project]).to_string()).unwrap();
-    let settings = json!({ "path": project, "delivery": "artifact", "agent": "claude", "parallel": 1, "paused": true });
-    let with = |k: &str, v: Value| {
-        let mut s = settings.clone();
-        s[k] = v;
-        Some(s)
-    };
-    assert_eq!(t.unix("POST", "/api/projects/settings", Some(settings.clone())).await.status, 200);
-    assert_eq!(t.unix("POST", "/api/projects/settings", with("delivery", json!("nope"))).await.status, 400);
-    assert_eq!(t.unix("POST", "/api/projects/settings", with("parallel", json!(0))).await.status, 400);
-    assert_eq!(t.unix("POST", "/api/projects/settings", with("agent", json!("shell"))).await.status, 400);
-    assert_eq!(t.unix("POST", "/api/backlog", Some(json!({ "project": project, "text": "  " }))).await.status, 400);
-    let added = t.unix("POST", "/api/backlog", Some(json!({ "project": project, "text": "add a page" }))).await.json;
-    assert_eq!(added["delivery"], "artifact"); // the project's default
-    assert_eq!(t.unix("GET", "/api/backlog", None).await.json.as_array().unwrap().len(), 1);
-    let id = added["id"].as_str().unwrap();
-    let edited = t.unix("POST", &format!("/api/backlog/{id}"), Some(json!({ "delivery": "merge" }))).await.json;
-    assert_eq!(edited["delivery"], "merge");
-    assert_eq!(t.unix("DELETE", &format!("/api/backlog/{id}"), None).await.status, 200);
-    assert_eq!(t.unix("GET", "/api/backlog", None).await.json, json!([]));
+    for path in ["/api/backlog", "/api/projects/settings", "/api/sandboxes/box/accept", "/api/sandboxes/box/send-back"] {
+        assert_eq!(t.unix("POST", path, Some(json!({}))).await.status, 404);
+    }
+    assert_eq!(t.unix("GET", "/api/backlog", None).await.status, 404);
     t.daemon.close().await;
 }

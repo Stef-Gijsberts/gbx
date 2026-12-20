@@ -58,8 +58,7 @@ fn tab(url: &str, title: &str, current: bool) -> String {
 fn pending(item: &Value) -> impl Iterator<Item = &Value> {
     list(&item["branches"])
         .iter()
-        .filter(move |b| b["ahead"].as_u64().unwrap_or(0) > 0
-            && !(item.get("issue").is_some() && b["branch"] == "wip"))
+        .filter(|b| b["ahead"].as_u64().unwrap_or(0) > 0)
 }
 
 fn pending_branches(item: &Value) -> usize {
@@ -81,10 +80,10 @@ fn review_url(item: &Value) -> String {
 }
 
 fn state_label(item: &Value) -> String {
-    let state = item["state"].as_str().unwrap_or_else(|| text(item, "status"));
+    let state = text(item, "status");
     let tone = match state {
-        "running" | "working" | "merging" => "live",
-        "review" | "waiting" | "starting" => "attention",
+        "running" => "live",
+        "starting" => "attention",
         "failed" => "failed",
         _ => "idle",
     };
@@ -116,8 +115,6 @@ fn item_menu(item: &Value, sandbox: bool) -> String {
             page_url([("project", project), ("sandbox", name), ("view", view)])
         };
         let title = match view {
-            "queue" if item["paused"] == true => "Resume queue",
-            "queue" => "Pause queue",
             "power" if item["status"] == "running" => "Stop sandbox",
             "power" => "Start sandbox",
             _ => title,
@@ -236,7 +233,7 @@ fn removal_confirmation(project: &str, sandbox: Option<&Value>, items: &[Value])
         None => (
             "Remove project and sandboxes",
             "remove-project",
-            "Removing this project deletes its sandboxes and queued issues.".into(),
+            "Removing this project deletes its sandboxes.".into(),
         ),
     };
     format!(
@@ -274,9 +271,8 @@ fn project_index(projects: &[Value]) -> String {
             if project["missing"] != true {
                 let _ = write!(
                     out,
-                    r#"<div class="actions">{}{}</div>"#,
+                    r#"<div class="actions">{}</div>"#,
                     form_as("primary", "launch", &[("project", path), ("agent", "codex")], "", "Launch Codex"),
-                    link(&page_url([("project", path), ("view", "issue")]), "Add issue")
                 );
             }
             out.push_str("</section>");
@@ -451,7 +447,6 @@ impl Daemon {
         let (action, project, name) = (get("action"), get("project"), get("sandbox"));
         let sandbox = format!("sandboxes/{}", segment(name));
         let session = format!("sessions/{}", segment(get("session")));
-        let issue = format!("backlog/{}", segment(get("issue")));
         let mut method = Method::POST;
         let mut location = back.to_owned();
         let (path, body) = match action {
@@ -463,19 +458,6 @@ impl Daemon {
                     json!({"path": project, "deleteSandboxes": true}),
                 )
             }
-            "pause" | "resume" => {
-                let mut settings = project_settings(&self.state, project);
-                settings["path"] = json!(project);
-                settings["paused"] = json!(action == "pause");
-                ("projects/settings".into(), settings)
-            }
-            "project-settings" => (
-                "projects/settings".into(),
-                json!({
-                    "path": project, "delivery": get("delivery"), "agent": get("agent"),
-                    "parallel": get("parallel"), "paused": get("paused") == "yes"
-                }),
-            ),
             "environment" => (
                 "projects/environment".into(),
                 json!({"path": project, "environment": get("environment")}),
@@ -547,18 +529,6 @@ impl Daemon {
                     json!({"service": get("service"), "cols": cols, "rows": 24}),
                 )
             }
-            "add-issue" | "edit-issue" => (
-                if action == "add-issue" {
-                    "backlog".into()
-                } else {
-                    issue
-                },
-                json!({"project": project, "text": get("text"), "agent": get("agent"), "delivery": get("delivery")}),
-            ),
-            "delete-issue" => {
-                method = Method::DELETE;
-                (issue, json!({}))
-            }
             "merge" | "delete-branch" => {
                 location = page_url([("project", project), ("sandbox", name), ("view", "review")]);
                 (
@@ -566,41 +536,6 @@ impl Daemon {
                     json!({"branch": get("branch")}),
                 )
             }
-            "accept" => {
-                let (status, result) = self
-                    .web_response(
-                        Method::POST,
-                        &format!("{sandbox}/accept"),
-                        Fields::new(),
-                        json!({"force": get("force") == "yes"}),
-                    )
-                    .await?;
-                if status.is_success() {
-                    return Ok(redirect(back));
-                }
-                let message = text(&result, "message");
-                if list(&result["host"]).is_empty() {
-                    return Err(fail(status.as_u16(), message));
-                }
-                let args = [
-                    ("project", project),
-                    ("sandbox", name),
-                    ("view", "review"),
-                    ("force", "yes"),
-                ];
-                return Ok(page(
-                    409,
-                    "Confirm merge",
-                    "",
-                    &format!(
-                        "<h1>Confirm merge</h1><p>{}</p>{} {}",
-                        html(message),
-                        form("accept", &args, "", "Accept and merge"),
-                        link(back, "Back")
-                    ),
-                ));
-            }
-            "send-back" => (format!("{sandbox}/send-back"), json!({"text": get("text")})),
             "save-secret" => (
                 "secrets".into(),
                 json!({"service": get("service"), "value": get("value")}),
@@ -739,19 +674,6 @@ impl Daemon {
             tab(&page_url(settings_args), "Settings", view == "project-settings"),
             link(&page_url([("project", project), ("view", view)]), "Refresh")
         );
-        let (action, label) = if item["paused"] == true {
-            ("resume", "Resume queue")
-        } else {
-            ("pause", "Pause queue")
-        };
-        let queue_control = form(action, &project_args, "", label);
-        if view == "queue" {
-            out.push_str("<p>Pausing prevents new issues from starting. Running agents continue.</p>");
-            out.push_str(&queue_control);
-            return Ok(out);
-        }
-        let agent = agent_options(text(item, "agent"), true);
-        let delivery = delivery_options(text(item, "delivery"));
         if view == "project-settings" {
             let options = [
                 ("automatic", "Automatic"),
@@ -765,18 +687,9 @@ impl Daemon {
                     || *name == environment
                     || list(&item["manifests"]).iter().any(|m| m == name)
             });
-            let paused = if item["paused"] == true {
-                " checked"
-            } else {
-                ""
-            };
-            let _ = write!(out, "<h2>Environment</h2>{}<h2>Issue defaults</h2>{}{}",
+            let _ = write!(out, "<h2>Environment</h2>{}{}",
                 form("environment", &settings_args,
                     &format!("<label>Packages {}</label>", select("environment", options, environment)), "Save environment"),
-                form("project-settings", &settings_args, &format!(
-                    "<label>Agent {agent}</label><label>Review {delivery}</label>\
-                     <label>Agents at a time <input name=\"parallel\" type=\"number\" min=\"1\" max=\"8\" required value=\"{}\"></label>\
-                     <label><input type=\"checkbox\" name=\"paused\" value=\"yes\"{paused}> Pause queue</label>", item["parallel"]), "Save issue defaults"),
                 link(&page_url([("project", project), ("view", "remove-project")]), "Remove project"));
             return Ok(out);
         }
@@ -797,39 +710,14 @@ impl Daemon {
                 "",
             );
             let focus = |on: bool| if on { " autofocus" } else { "" };
-            let _ = write!(out, "<div class=\"cards\">\
-                <section class=\"panel\"><h2>Run an agent</h2><p>Start a sandbox and open an agent terminal in it.</p>{}</section>\
-                <section class=\"panel\"><h2>Queue an issue</h2><p>Describe the work. An agent picks it up and delivers a result.</p>{}</section></div>",
+            let _ = write!(out, "\
+                <section class=\"panel\"><h2>Run an agent</h2><p>Start a sandbox and open an agent terminal in it.</p>{}</section>",
                 form_as("primary", "launch", &project_args, &format!(
                     "<details class=\"more\"{}><summary>Options</summary><label>Agent {}</label><label>Base branch {base}</label>\
                     <label>Sandbox name <input{} name=\"name\" placeholder=\"Automatic\"></label>\
                     <label><input type=\"checkbox\" name=\"offline\" value=\"yes\"> Offline</label></details>",
-                    if view == "launch" { " open" } else { "" }, agent_options("codex", false),
-                    focus(view == "launch")), "Launch"),
-                form_as("primary", "add-issue", &project_args, &format!(
-                    "<label>Description <textarea{} name=\"text\" maxlength=\"20000\" rows=\"3\" required></textarea></label>\
-                    <details class=\"more\"><summary>Options</summary><label>Agent {agent}</label><label>Review {delivery}</label></details>",
-                    focus(view == "issue")), "Queue issue"));
-        }
-        let mut backlog = self.backlog.list();
-        backlog.retain(|issue| text(issue, "project") == project);
-        let _ = write!(
-            out,
-            r#"<div class="actions"><h2>Queue <span class="count">{}</span>{}</h2>{queue_control}</div>"#,
-            backlog.len(),
-            if item["paused"] == true { " (paused)" } else { "" }
-        );
-        if backlog.is_empty() {
-            out.push_str("<p class=\"empty\">No issues queued.</p>");
-        }
-        for issue in &backlog {
-            let args = [("project", project), ("issue", text(issue, "id"))];
-            let _ = write!(out, "<details class=\"panel\"><summary>{}</summary><p>{}</p>{}{}</details>",
-                html(text(issue, "text").lines().next().unwrap_or("Issue")), html(text(issue, "blocked")),
-                form("edit-issue", &args, &format!("<label>Description <textarea name=\"text\" maxlength=\"20000\" required>{}</textarea></label>\
-                    <label>Agent {}</label><label>Review {}</label>", html(text(issue, "text")),
-                    agent_options(text(issue, "agent"), true), delivery_options(text(issue, "delivery"))), "Save issue"),
-                confirm("Delete issue", &form("delete-issue", &args, "", "Delete issue")));
+                    if view == "launch" { " open" } else { "" }, agent_options("codex"),
+                    focus(view == "launch")), "Launch"));
         }
         Ok(out)
     }
@@ -927,21 +815,12 @@ impl Daemon {
             "activity" => out.push_str(&activity(&self.audit_entries(Some(name), 100))),
             "review" => {
                 let branches = list(&item["branches"]);
-                if let Some(issue) = item["issue"].as_str() {
-                    out.push_str("<h2>Issue</h2>");
-                    let _ = write!(out, "<p class=\"preserve\">{}</p>", html(issue));
-                    if let Some(url) = item["artifact"]["url"]
-                        .as_str()
-                        .filter(|url| url.starts_with("http://localhost:"))
-                    {
-                        let _ = write!(out, "<p>{}</p><iframe title=\"Result\" sandbox=\"allow-scripts allow-forms allow-modals\" src=\"{}\"></iframe>",
-                            link(url, "Open result"), html(url));
-                    }
-                    if !matches!(text(item, "state"), "merged" | "merging") {
-                        let _ = write!(out, "{}{}",
-                            form_as("primary", "accept", &args, "", "Accept issue"),
-                            form("send-back", &args, "<label>Feedback <textarea name=\"text\" maxlength=\"20000\" rows=\"2\" required></textarea></label>", "Send back"));
-                    }
+                if let Some(url) = item["artifact"]["url"]
+                    .as_str()
+                    .filter(|url| url.starts_with("http://localhost:"))
+                {
+                    let _ = write!(out, "<p>{}</p><iframe title=\"Result\" sandbox=\"allow-scripts allow-forms allow-modals\" src=\"{}\"></iframe>",
+                        link(url, "Open result"), html(url));
                 }
                 out.push_str("<h2>Published branches</h2>");
                 if branches.is_empty() {
@@ -1125,25 +1004,12 @@ impl Daemon {
     }
 }
 
-fn agent_options(selected: &str, issues_only: bool) -> String {
+fn agent_options(selected: &str) -> String {
     select(
         "agent",
         AGENTS
             .iter()
-            .filter(|a| !issues_only || a.issue.is_some())
             .map(|a| (a.name, a.name)),
-        selected,
-    )
-}
-
-fn delivery_options(selected: &str) -> String {
-    select(
-        "delivery",
-        [
-            ("merge", "Merge automatically"),
-            ("artifact", "Review result"),
-            ("code", "Review code"),
-        ],
         selected,
     )
 }
@@ -1199,15 +1065,13 @@ mod navigation_tests {
     }
 
     #[test]
-    fn counts_branches_with_new_commits_and_skips_issue_checkpoints() {
-        let mut item = json!({"branches": [
+    fn counts_branches_with_new_commits() {
+        let item = json!({"branches": [
             {"branch": "main", "ahead": 3},
             {"branch": "merged", "ahead": 0},
             {"branch": "wip", "ahead": 1}
         ]});
         assert_eq!(pending_branches(&item), 2);
-        item["issue"] = json!("Fix it");
-        assert_eq!(pending_branches(&item), 1);
     }
 
     #[test]
@@ -1231,7 +1095,7 @@ mod navigation_tests {
         assert!(sandbox.contains(&form("remove-sandbox", &[("project", "/a&b"), ("sandbox", "box")], "", "Delete sandbox")));
         assert!(!sandbox.contains("remove-project"));
         let project = removal_confirmation("/a&b", None, items);
-        assert!(project.contains("sandboxes and queued issues"));
+        assert!(project.contains("its sandboxes"));
         assert!(project.contains(&form("remove-project", &[("project", "/a&b")], "", "Remove project and sandboxes")));
         assert!(project.contains("Cancel"));
         assert!(project.contains("unmerged changes"));
@@ -1240,12 +1104,7 @@ mod navigation_tests {
     }
 
     #[test]
-    fn sidebar_actions_reflect_queue_and_container_state() {
-        let mut project = json!({"path": "/p", "name": "P", "paused": true});
-        assert!(item_menu(&project, false).contains("Resume queue"));
-        project["paused"] = json!(false);
-        assert!(item_menu(&project, false).contains("Pause queue"));
-
+    fn sidebar_actions_reflect_container_state() {
         let mut item = json!({"project": "/p", "name": "box", "status": "running"});
         assert!(item_menu(&item, true).contains("Stop sandbox"));
         item["status"] = json!("stopped");
@@ -1261,8 +1120,6 @@ mod navigation_tests {
         assert_eq!(cards.matches("Launch Codex").count(), 1);
         assert!(cards.contains(&hidden("project", "a")));
         assert!(cards.contains(&hidden("agent", "codex")));
-        assert!(cards.contains("project=a&amp;view=issue"));
-        assert!(!cards.contains("project=b&amp;view=issue"));
     }
 
     #[test]
@@ -1290,7 +1147,7 @@ mod navigation_tests {
         assert_eq!(nav.matches("class=\"pending\"").count(), 2);
         assert!(nav.contains("&lt;one&gt;"));
         assert!(!nav.contains("Other"));
-        assert!(nav.contains("project=b&amp;view=issue"));
+        assert!(nav.contains("project=b&amp;view=launch"));
         assert!(nav.contains("sandbox=one&amp;view=rename"));
         assert!(nav.contains("Actions for &lt;one&gt;"));
         assert!(!nav.contains("sandbox=two"));
